@@ -18,7 +18,7 @@
     "bug:dev": "npx wrangler@4 dev -c worker/wrangler.toml --port 8789"
   },
   "devDependencies": {
-    "html-validate": "^11.21.1",
+    "html-validate": "^11.23.0",
     "prettier": "^3.10.1"
   }
 }
