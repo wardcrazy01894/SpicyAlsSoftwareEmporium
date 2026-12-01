@@ -121,11 +121,6 @@
     var details = el('details')
     var summary = el('summary')
     summary.appendChild(el('span', 'gift-title', item.title))
-    // Said on the list itself, before anyone opens the item or follows a link.
-    if (item.claimed && !item.bought) {
-      li.className = 'gift gift-is-claimed'
-      summary.appendChild(el('span', 'gift-taken', '🎁 Already bought'))
-    }
     var price = GiftPrice.text(item)
     if (price) summary.appendChild(el('span', 'gift-price', price))
     details.appendChild(summary)
@@ -133,6 +128,9 @@
     var more = el('div', 'gift-more')
     var mine = item.claimed && Object.prototype.hasOwnProperty.call(claims, item.id)
     if (item.claimed && !item.bought) {
+      // The closed row gives nothing away, so a glance down the list keeps the
+      // surprise: this class only changes how the item looks once it is open.
+      li.className = 'gift gift-is-claimed'
       var note = el('div', 'gift-claimed')
       note.setAttribute('role', 'note')
       note.appendChild(
@@ -185,7 +183,7 @@
         el(
           'p',
           'bug-note',
-          'It stays on the list, marked “Already bought”, so nobody else gets the same thing.',
+          'It stays on the list looking the same, so the surprise holds. Anyone who opens it is told it’s taken.',
         ),
       )
       more.appendChild(offer)
@@ -339,7 +337,7 @@
       !window.confirm(
         'Mark "' +
           item.title +
-          '" as bought? It stays on the list, marked "Already bought" for everyone else.',
+          '" as bought? It stays on the list looking the same, but anyone who opens it is told it\'s taken.',
       )
     )
       return
