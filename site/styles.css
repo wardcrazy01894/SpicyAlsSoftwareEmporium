@@ -692,22 +692,13 @@ section[id] {
 .gift-claimed-head {
   font: 800 1.25rem var(--font-display);
 }
-.gift-is-claimed {
+/* Only once opened: a closed row must look like any other. */
+.gift-is-claimed:has(details[open]) {
   outline: 2.5px solid var(--chili);
 }
-.gift-is-claimed .gift-title {
+.gift-is-claimed details[open] .gift-title {
   color: var(--ink-soft);
   text-decoration: line-through;
-}
-.gift-taken {
-  flex: none;
-  padding: 3px 10px 4px;
-  border-radius: 999px;
-  background: var(--chili);
-  color: #fff;
-  font: 700 0.86rem var(--font-body);
-  letter-spacing: 0;
-  white-space: nowrap;
 }
 .gift-claim {
   display: flex;

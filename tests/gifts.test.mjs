@@ -500,18 +500,25 @@ test('gifts page: "I bought this" asks first, warns whoever opens a claimed item
   assert.match(js, /button\('🤫 I bought this', function \(\) \{\s*claim\(item\)/)
   assert.match(js, /window\.confirm\(\s*'Mark "'/)
   assert.match(js, /Someone has already bought this one/)
-  // Nobody should miss it: a badge on the row itself, before the item is
-  // opened, and a banner at the top once it is.
-  assert.match(
-    js,
-    /if \(item\.claimed && !item\.bought\) \{\s*li\.className = 'gift gift-is-claimed'\s*summary\.appendChild\(el\('span', 'gift-taken', '🎁 Already bought'\)\)/,
+  // A closed row gives nothing away: the summary gets no badge or text, and
+  // every style for a claimed item applies only once it is open.
+  const summaryCode = js
+    .split("var summary = el('summary')")[1]
+    .split('details.appendChild(summary)')[0]
+  assert.doesNotMatch(summaryCode, /claimed|bought|taken/i)
+  const css = read('site', 'styles.css')
+  const claimedRules = [...css.matchAll(/^([^{}\n]*\.gift-is-claimed[^{}\n]*) \{/gm)].map(
+    (m) => m[1],
   )
+  assert.ok(claimedRules.length > 0)
+  for (const selector of claimedRules) assert.match(selector, /details\[open\]/, selector)
+  assert.doesNotMatch(css, /\.gift-taken/)
+  // Opened, nobody should miss it: a banner at the top, above the links.
   assert.match(js, /el\('strong', 'gift-claimed-head', mine \? [^:]+ : '🛑 Already bought'\)/)
-  for (const cls of ['gift-taken', 'gift-claimed', 'gift-is-claimed'])
-    assert.match(read('site', 'styles.css'), new RegExp(`^\\.${cls} \\{`, 'm'), cls)
+  assert.match(css, /^\.gift-claimed \{/m)
   assert.match(
     js,
-    /if \(item\.claimed && !item\.bought\) \{\s*var note = el\('div', 'gift-claimed'\)/,
+    /if \(item\.claimed && !item\.bought\) \{[^}]*?var note = el\('div', 'gift-claimed'\)/,
   )
   // Visitor calls leave the owner's session out; the undo key stays in this browser.
   assert.match(js, /api\('POST', '\/items\/' \+ item\.id \+ '\/claim', null, true\)/)
