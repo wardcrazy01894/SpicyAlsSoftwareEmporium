@@ -76,6 +76,14 @@
             <h2 id="list-h">The wish list</h2>
             <span class="section-note" data-gift-count hidden></span>
           </div>
+          <label class="gift-sort" data-gift-sort-wrap hidden>
+            Sort by
+            <select data-gift-sort>
+              <option value="new">Newest first</option>
+              <option value="low">Price: low to high</option>
+              <option value="high">Price: high to low</option>
+            </select>
+          </label>
           <p class="gift-status" role="status" data-gift-status>
             The list is loaded with JavaScript, which is switched off in this browser.
           </p>
@@ -125,6 +133,39 @@
               autocomplete="off"
               placeholder="https://"
             />
+            <div class="gift-price-row">
+              <div>
+                <label for="gift-price-min">Price from ($)</label>
+                <input
+                  id="gift-price-min"
+                  aria-describedby="gift-price-note"
+                  name="priceMin"
+                  type="number"
+                  min="0"
+                  max="1000000"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="40"
+                />
+              </div>
+              <div>
+                <label for="gift-price-max">Price up to ($)</label>
+                <input
+                  id="gift-price-max"
+                  aria-describedby="gift-price-note"
+                  name="priceMax"
+                  type="number"
+                  min="0"
+                  max="1000000"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="120"
+                />
+              </div>
+            </div>
+            <p class="bug-note" id="gift-price-note">
+              Optional. Fill in both for a range, or just one for a single price.
+            </p>
             <p class="bug-error" role="alert" data-gift-form-error hidden></p>
             <div class="bug-actions">
               <button class="key" type="button" data-gift-cancel hidden>Cancel</button>
@@ -176,6 +217,7 @@
     </dialog>
 
     <script src="app.js" defer></script>
+    <script src="gifts-price.js" defer></script>
     <script src="gifts.js" defer></script>
   </body>
 </html>

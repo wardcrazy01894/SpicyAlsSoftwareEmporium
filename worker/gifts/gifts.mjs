@@ -4,8 +4,9 @@
  *   GET    /items        public: the items nobody has bought yet.
  *                        With an admin session: every item, bought ones too.
  *   POST   /login        { password } -> { token, expires }
- *   POST   /items        admin: { title, details?, url? } -> { item }
- *   PATCH  /items/:id    admin: any of { title, details, url, bought } -> { item }
+ *   POST   /items        admin: { title, details?, url?, priceMin?, priceMax? } -> { item }
+ *   PATCH  /items/:id    admin: any of { title, details, url, priceMin, priceMax,
+ *                        bought } -> { item }
  *   DELETE /items/:id    admin: remove the row for good
  *
  * Items live in D1 (schema.sql). "Bought" sets bought_at and keeps the row; the
@@ -147,9 +148,16 @@ export default {
         const { value, error: bad } = cleanItem(body)
         if (bad) return json({ error: bad }, 400, headers)
         const row = await env.DB.prepare(
-          'INSERT INTO items (title, details, url, created_at) VALUES (?, ?, ?, ?) RETURNING *',
+          'INSERT INTO items (title, details, url, price_min, price_max, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
         )
-          .bind(value.title, value.details ?? '', value.url ?? '', now)
+          .bind(
+            value.title,
+            value.details ?? '',
+            value.url ?? '',
+            value.priceMin ?? null,
+            value.priceMax ?? null,
+            now,
+          )
           .first()
         return json({ ok: true, item: publicItem(row) }, 201, headers)
       }
@@ -159,10 +167,16 @@ export default {
       if (bad) return json({ error: bad }, 400, headers)
       const sets = []
       const args = []
-      for (const col of ['title', 'details', 'url']) {
-        if (value[col] === undefined) continue
+      for (const [col, field] of [
+        ['title', 'title'],
+        ['details', 'details'],
+        ['url', 'url'],
+        ['price_min', 'priceMin'],
+        ['price_max', 'priceMax'],
+      ]) {
+        if (value[field] === undefined) continue
         sets.push(`${col} = ?`)
-        args.push(value[col])
+        args.push(value[field])
       }
       if (value.bought !== undefined) {
         sets.push('bought_at = ?')

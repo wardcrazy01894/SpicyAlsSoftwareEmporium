@@ -591,6 +591,53 @@ section[id] {
   cursor: pointer;
   list-style: none;
 }
+/* On a narrow phone a long title keeps its room and the price drops to its
+   own line rather than squeezing the title to a few letters. */
+.gift summary {
+  flex-wrap: wrap;
+}
+.gift-title {
+  flex: 1 1 9ch;
+  min-width: 0;
+}
+.gift-price {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 10px 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font: 700 0.86rem var(--font-body);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.gift-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--ink-soft);
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+.gift-sort select {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.gift-price-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.gift-price-row div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .gift summary::-webkit-details-marker {
   display: none;
 }

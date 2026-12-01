@@ -11,6 +11,9 @@
   var list = section.querySelector('[data-gift-list]')
   var status = section.querySelector('[data-gift-status]')
   var count = section.querySelector('[data-gift-count]')
+  var sortWrap = section.querySelector('[data-gift-sort-wrap]')
+  var sortSelect = section.querySelector('[data-gift-sort]')
+  var GiftPrice = window.GiftPrice // gifts-price.js
 
   var admin = document.querySelector('[data-gift-admin]')
   var form = admin.querySelector('[data-gift-form]')
@@ -89,7 +92,11 @@
   function row(item) {
     var li = el('li', 'gift')
     var details = el('details')
-    details.appendChild(el('summary', '', item.title))
+    var summary = el('summary')
+    summary.appendChild(el('span', 'gift-title', item.title))
+    var price = GiftPrice.text(item)
+    if (price) summary.appendChild(el('span', 'gift-price', price))
+    details.appendChild(summary)
     var more = el('div', 'gift-more')
     more.appendChild(
       item.details
@@ -150,7 +157,9 @@
     var bought = items.filter(function (i) {
       return i.bought
     })
-    fill(list, wanted)
+    sortWrap.hidden = !GiftPrice.sortable(wanted)
+    var mode = sortWrap.hidden ? 'new' : sortSelect.value
+    fill(list, GiftPrice.sort(wanted, mode))
     status.hidden = wanted.length > 0
     status.textContent = 'Nothing on the list right now. Al is suspiciously content.'
     count.hidden = wanted.length === 0
@@ -160,7 +169,7 @@
     // The wrapper, so its "·" separator goes with the button.
     if (loginOpen) loginOpen.parentNode.hidden = Boolean(token)
     if (token) {
-      fill(boughtList, bought)
+      fill(boughtList, GiftPrice.sort(bought, mode))
       boughtEmpty.hidden = bought.length > 0
     }
   }
@@ -181,6 +190,7 @@
         // The owner's tools stay put while signed in, so a blip right after a
         // save still leaves the form, its error and Sign out on screen.
         list.textContent = ''
+        sortWrap.hidden = true
         count.hidden = true
         admin.hidden = !token
         status.hidden = false
@@ -242,6 +252,9 @@
     form.elements.title.value = item.title
     form.elements.details.value = item.details
     form.elements.url.value = item.url
+    var boxes = GiftPrice.boxes(item)
+    form.elements.priceMin.value = boxes.min
+    form.elements.priceMax.value = boxes.max
     formTitle.textContent = 'Edit “' + item.title + '”'
     saveButton.textContent = 'Save changes'
     cancelButton.hidden = false
@@ -258,12 +271,15 @@
     formError.hidden = true
   }
   cancelButton.addEventListener('click', stopEdit)
+  sortSelect.addEventListener('change', paint)
   form.addEventListener('submit', function (e) {
     e.preventDefault()
     var fields = {
       title: form.elements.title.value.trim(),
       details: form.elements.details.value.trim(),
       url: form.elements.url.value.trim(),
+      priceMin: GiftPrice.parse(form.elements.priceMin.value),
+      priceMax: GiftPrice.parse(form.elements.priceMax.value),
     }
     if (!fields.title) {
       form.elements.title.value = ''

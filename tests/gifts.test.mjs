@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import handler from '../worker/gifts/gifts.mjs'
 import { cleanItem, issueToken, SESSION_SECONDS, tokenValid } from '../worker/gifts/gifts-lib.mjs'
@@ -191,8 +192,18 @@ test('worker: an added item appears for everyone, newest first, with its details
       details: 'Size 8.\nBlack, minimal logos, white bottoms.',
       url: 'https://shoes.example/pair',
       bought: false,
+      priceMin: null,
+      priceMax: null,
     },
-    { id: 1, title: 'Tennis balls', details: 'Wilson US Open Extra Duty', url: '', bought: false },
+    {
+      id: 1,
+      title: 'Tennis balls',
+      details: 'Wilson US Open Extra Duty',
+      url: '',
+      bought: false,
+      priceMin: null,
+      priceMax: null,
+    },
   ])
 })
 
@@ -237,6 +248,8 @@ test('worker: editing changes only the fields sent; deleting removes the row', a
     details: 'Size 8, black',
     url: 'https://shoes.example/',
     bought: false,
+    priceMin: null,
+    priceMax: null,
   })
   assert.equal((await call('PATCH', '/items/1', { token, body: { url: '' } })).data.item.url, '')
   assert.equal((await call('PATCH', '/items/99', { token, body: { title: 'x' } })).status, 404)
@@ -305,6 +318,136 @@ test('lib: cleanItem trims, normalises the link and ignores fields it does not k
   // `bought` is only settable through a change, never on creation.
   assert.deepEqual(cleanItem({ title: 'a', bought: true }), { value: { title: 'a' } })
   assert.deepEqual(cleanItem({ bought: true }, { partial: true }), { value: { bought: true } })
+})
+
+test('worker: a price is a range in whole dollars, set and cleared as a pair', async () => {
+  const token = await signIn()
+  const price = (res) => [res.data.item.priceMin, res.data.item.priceMax]
+  const add = (body) => call('POST', '/items', { token, body: { title: 'x', ...body } })
+  assert.deepEqual(price(await add({ priceMin: 40, priceMax: 120 })), [40, 120])
+  // One end alone is a single price, whichever box it was typed in.
+  assert.deepEqual(price(await add({ priceMin: 25 })), [25, 25])
+  assert.deepEqual(price(await add({ priceMax: 25 })), [25, 25])
+  assert.deepEqual(price(await add({ priceMin: 0, priceMax: 0 })), [0, 0])
+  assert.deepEqual(price(await add({ priceMin: null, priceMax: null })), [null, null])
+  for (const bad of [
+    { priceMin: 120, priceMax: 40 },
+    { priceMin: -1 },
+    { priceMin: 9.99 },
+    { priceMin: '40' },
+    { priceMax: 1_000_001 },
+  ]) {
+    assert.equal((await add(bad)).status, 400, JSON.stringify(bad))
+  }
+  const patch = (body) => call('PATCH', '/items/1', { token, body })
+  // Narrowing to one end replaces the whole range rather than leaving 40..10.
+  assert.deepEqual(price(await patch({ priceMax: 10 })), [10, 10])
+  assert.deepEqual(price(await patch({ title: 'renamed' })), [10, 10], 'untouched by other edits')
+  assert.deepEqual(price(await patch({ priceMin: null, priceMax: null })), [null, null])
+  assert.equal((await patch({ priceMin: 5, priceMax: 1 })).status, 400)
+  // Visitors get the prices too.
+  const pub = (await call('GET', '/items')).data.items
+  assert.deepEqual(
+    pub.map((i) => [i.priceMin, i.priceMax]),
+    [
+      [null, null],
+      [0, 0],
+      [25, 25],
+      [25, 25],
+      [null, null],
+    ],
+  )
+})
+
+test('migrations: a registry from before prices ends up with the same columns as schema.sql', () => {
+  const columns = (db) =>
+    db
+      .prepare('PRAGMA table_info(items)')
+      .all()
+      .map((c) => `${c.name} ${c.type}`)
+      .sort()
+  const old = new DatabaseSync(':memory:')
+  // The table exactly as the first deploy created it.
+  old.exec(`CREATE TABLE items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, bought_at TEXT)`)
+  old.exec("INSERT INTO items (title, created_at) VALUES ('kept', 'then')")
+  old.exec(read('worker', 'gifts', 'migrate-001-price.sql'))
+  assert.deepEqual(columns(old), columns(env.DB.raw))
+  assert.deepEqual(
+    { ...old.prepare('SELECT title, price_min, price_max FROM items').get() },
+    { title: 'kept', price_min: null, price_max: null },
+  )
+})
+
+test('gifts-price.js: shows a price or a range, and sorts by the right end of it', () => {
+  const ctx = {}
+  runInNewContext(read('site', 'gifts-price.js'), ctx)
+  const { text, sort } = ctx.GiftPrice
+  const item = (title, priceMin = null, priceMax = priceMin) => ({ title, priceMin, priceMax })
+  assert.equal(text(item('a')), '')
+  assert.equal(text(item('a', 25)), '$25')
+  assert.equal(text(item('a', 40, 120)), '$40–$120')
+  assert.equal(text(item('a', 1200, 2500)), '$1,200–$2,500')
+  assert.equal(text(item('a', 0)), '$0')
+
+  // Newest first, as the worker sends them.
+  const items = [
+    item('none-1'),
+    item('wide', 20, 500),
+    item('cheap', 10),
+    item('mid', 50, 60),
+    item('none-2'),
+    item('cheap-twin', 10),
+  ]
+  const order = (mode) => Array.from(sort(items, mode), (i) => i.title)
+  assert.deepEqual(
+    order('new'),
+    items.map((i) => i.title),
+  )
+  // Low to high goes by the bottom of each range; unpriced last; ties keep their order.
+  assert.deepEqual(order('low'), ['cheap', 'cheap-twin', 'wide', 'mid', 'none-1', 'none-2'])
+  // High to low goes by the top of each range, so the wide one leads.
+  assert.deepEqual(order('high'), ['wide', 'mid', 'cheap', 'cheap-twin', 'none-1', 'none-2'])
+  assert.equal(items[0].title, 'none-1', 'the original array is not reordered')
+
+  // The sort menu is offered only when there is something to choose between.
+  const { sortable, parse, boxes } = ctx.GiftPrice
+  assert.equal(sortable([]), false)
+  assert.equal(sortable([item('a', 5)]), false, 'one item')
+  assert.equal(sortable([item('a'), item('b')]), false, 'no prices')
+  assert.equal(sortable([item('a'), item('b', 0)]), true, 'a $0 price still counts')
+
+  // The form: an empty box is no price, and an item round-trips through it.
+  assert.equal(parse(''), null)
+  assert.equal(parse('  '), null)
+  assert.equal(parse('40'), 40)
+  assert.equal(parse('0'), 0)
+  const roundTrip = (it) => {
+    const b = boxes(it)
+    return [b.min, b.max, parse(b.min), parse(b.max)]
+  }
+  assert.deepEqual(roundTrip(item('a')), ['', '', null, null])
+  assert.deepEqual(roundTrip(item('a', 25)), ['25', '', 25, null], 'a single price: one box')
+  assert.deepEqual(roundTrip(item('a', 0)), ['0', '', 0, null])
+  assert.deepEqual(roundTrip(item('a', 40, 120)), ['40', '120', 40, 120])
+})
+
+test('gifts page: loads the price helpers before gifts.js, and offers the three sort orders', () => {
+  assert.ok(page.indexOf('src="gifts-price.js"') < page.indexOf('src="gifts.js"'))
+  assert.ok(page.indexOf('src="gifts-price.js"') > 0)
+  const options = [...page.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1])
+  assert.deepEqual(options, ['new', 'low', 'high'])
+  assert.match(page, /<label class="gift-sort" data-gift-sort-wrap hidden>/)
+  assert.match(js, /fill\(list, GiftPrice\.sort\(wanted, mode\)\)/)
+  assert.match(js, /fill\(boughtList, GiftPrice\.sort\(bought, mode\)\)/)
+  // Both price boxes say "price" and point at the note that explains them.
+  for (const id of ['gift-price-min', 'gift-price-max']) {
+    assert.match(page, new RegExp(`<label for="${id}">Price `))
+    assert.match(page, new RegExp(`id="${id}"[^>]*aria-describedby="gift-price-note"`))
+  }
+  assert.match(page, /<p class="bug-note" id="gift-price-note">/)
 })
 
 test('seed.sql: starts an empty registry with the two examples, and never runs twice', async () => {
