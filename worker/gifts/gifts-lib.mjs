@@ -91,13 +91,29 @@ export async function tokenValid(env, token, nowMs = Date.now()) {
   return sameString(await hmac(sessionKey(env), `session:${m[1]}`), m[2])
 }
 
+const hex = (bytes) =>
+  [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+/** A fresh key that undoes one claim, handed only to the browser that made it. */
+export function newClaimKey() {
+  return hex(crypto.getRandomValues(new Uint8Array(32)))
+}
+
+/** What the database keeps of a claim key: its hash, so reading the table does
+ *  not let anyone undo a claim. null for anything that is not a key. */
+export async function claimKeyHash(key) {
+  if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) return null
+  return hex(await crypto.subtle.digest('SHA-256', enc.encode(key)))
+}
+
 export function bearer(request) {
   return (request.headers.get('Authorization') || '').match(/^Bearer (.+)$/)?.[1] ?? null
 }
 
 /**
  * Validate an item from a request body. With `partial`, only the fields that
- * are present are checked and returned (a PATCH), and `bought` is accepted.
+ * are present are checked and returned (a PATCH), and `bought` is accepted, as
+ * is `claimed: false` (the owner clearing a visitor's "I bought this").
  * Returns { value } or { error }.
  */
 export function cleanItem(body, { partial = false } = {}) {
@@ -161,6 +177,12 @@ export function cleanItem(body, { partial = false } = {}) {
     if (typeof body.bought !== 'boolean') return { error: 'bought must be true or false' }
     value.bought = body.bought
   }
+  // Setting the flag is the visitor's route (POST /items/:id/claim), which
+  // hands out the undo key. Here the owner can only clear it.
+  if (partial && body.claimed !== undefined) {
+    if (body.claimed !== false) return { error: 'claimed can only be cleared here' }
+    value.claimed = false
+  }
   if (partial && !Object.keys(value).length) return { error: 'nothing to change' }
   return { value }
 }
@@ -188,6 +210,7 @@ export function publicItem(row) {
     details: row.details,
     links: storedLinks(row.links),
     bought: row.bought_at != null,
+    claimed: row.claimed_at != null,
     priceMin: row.price_min ?? null,
     priceMax: row.price_max ?? null,
   }

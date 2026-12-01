@@ -677,6 +677,24 @@ section[id] {
   white-space: normal;
   text-align: center;
 }
+.gift-claimed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-left: 4px solid var(--chili);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--chili) 12%, var(--surface));
+  font-weight: 600;
+}
+.gift-claim {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
 .gift-tools {
   display: flex;
   flex-wrap: wrap;

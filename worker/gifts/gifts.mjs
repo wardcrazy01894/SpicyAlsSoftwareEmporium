@@ -8,11 +8,21 @@
  *   PATCH  /items/:id    admin: any of { title, details, links, priceMin, priceMax,
  *                        bought } -> { item }
  *   DELETE /items/:id    admin: remove the row for good
+ *   POST   /items/:id/claim    public: "I bought this" -> { item, undo }
+ *   DELETE /items/:id/claim    public: { undo } takes that back
  *
  * Items live in D1 (schema.sql). "Bought" sets bought_at and keeps the row; the
- * public list simply leaves those out.
+ * public list simply leaves those out. A claim sets claimed_at and changes
+ * nothing else: the item stays listed, and the page warns whoever opens it.
+ * PATCH { claimed: false } is the owner clearing one.
  *
- * SECURITY: reading is public, every write needs an admin session.
+ * SECURITY: reading is public, and every write needs an admin session except
+ * the claim flag.
+ *   - the claim flag      → all a visitor can write: one timestamp, on an item
+ *                           that is listed and unclaimed. Undoing needs the key
+ *                           handed to the claiming browser (or the owner);
+ *                           the database keeps only that key's hash.
+ *                           Per-IP rate limit, failing CLOSED without it
  *   - who is admin        → one password (ADMIN_PASSWORD secret). /login trades
  *                           it for a signed, expiring token (gifts-lib.mjs)
  *                           sent as `Authorization: Bearer`. No cookies, so
@@ -31,14 +41,17 @@
  *   ALLOWED_ORIGIN  comma-separated origin allowlist ("*" disables — dev only)
  *   DB              (D1 binding) the registry database
  *   LOGIN_LIMITER   (native rate-limit binding) per-IP limiter for /login
+ *   CLAIM_LIMITER   (native rate-limit binding) per-IP limiter for claims
  */
 
 import { originAllowed } from '../bug-report-lib.mjs'
 import {
   bearer,
+  claimKeyHash,
   cleanItem,
   cors,
   issueToken,
+  newClaimKey,
   passwordConfigured,
   passwordMatches,
   publicItem,
@@ -88,6 +101,60 @@ async function login(request, env, headers) {
   return json({ ok: true, ...(await issueToken(env)) }, 200, headers)
 }
 
+/** A visitor's "I bought this" and its undo: the only writes open to everyone. */
+async function claim(request, env, headers, route, id) {
+  // Fail CLOSED without the one control on an anonymous write.
+  if (!env.CLAIM_LIMITER)
+    return json({ error: 'claims disabled: configure a rate limit' }, 503, headers)
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+  const { success } = await env.CLAIM_LIMITER.limit({ key: ip })
+  if (!success) return json({ error: 'too many tries, wait a minute' }, 429, headers)
+
+  if (route === 'claim') {
+    const undo = newClaimKey()
+    const row = await env.DB.prepare(
+      'UPDATE items SET claimed_at = ?, claim_key = ? WHERE id = ? AND bought_at IS NULL AND claimed_at IS NULL RETURNING *',
+    )
+      .bind(new Date().toISOString(), await claimKeyHash(undo), id)
+      .first()
+    if (row) return json({ ok: true, item: publicItem(row), undo }, 200, headers)
+    // A bought item answers like a missing one: it is not on the public list.
+    const listed = await env.DB.prepare('SELECT id FROM items WHERE id = ? AND bought_at IS NULL')
+      .bind(id)
+      .first()
+    return listed
+      ? json({ error: 'someone already bought this' }, 409, headers)
+      : json({ error: 'no such item' }, 404, headers)
+  }
+
+  const { body, status, error } = await readJson(request)
+  if (error) return json({ error }, status, headers)
+  // One statement, so the key can only ever clear the claim it was made for.
+  const hash = await claimKeyHash(body?.undo)
+  const row = hash
+    ? await env.DB.prepare(
+        'UPDATE items SET claimed_at = NULL, claim_key = NULL WHERE id = ? AND claim_key = ? AND claimed_at IS NOT NULL AND bought_at IS NULL RETURNING *',
+      )
+        .bind(id, hash)
+        .first()
+    : null
+  return row
+    ? json({ ok: true, item: publicItem(row) }, 200, headers)
+    : json({ error: 'that is not yours to undo' }, 403, headers)
+}
+
+const ROUTES = {
+  'POST /login': 'login',
+  'GET /items': 'list',
+  'POST /items': 'add',
+  'PATCH item': 'change',
+  'DELETE item': 'remove',
+  'POST claim': 'claim',
+  'DELETE claim': 'unclaim',
+}
+// What a visitor may do without a session.
+const PUBLIC = new Set(['list', 'claim', 'unclaim'])
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin')
@@ -98,19 +165,11 @@ export default {
 
     const path = new URL(request.url).pathname.replace(/\/+$/, '')
     const method = request.method
-    const id = path.match(/^\/items\/([1-9]\d{0,14})$/)?.[1]
-    const route =
-      path === '/login' && method === 'POST'
-        ? 'login'
-        : path === '/items' && (method === 'GET' || method === 'POST')
-          ? method === 'GET'
-            ? 'list'
-            : 'add'
-          : id && (method === 'PATCH' || method === 'DELETE')
-            ? method === 'PATCH'
-              ? 'change'
-              : 'remove'
-            : null
+    const [, id, claimPath] = path.match(/^\/items\/([1-9]\d{0,14})(\/claim)?$/) ?? []
+    // "item" and "claim" stand for the two paths that carry an id; a real path
+    // starts with a slash, so it can never be mistaken for either.
+    const shape = id ? (claimPath ? 'claim' : 'item') : path
+    const route = Object.hasOwn(ROUTES, `${method} ${shape}`) ? ROUTES[`${method} ${shape}`] : null
     if (!route) return json({ error: 'not found' }, 404, headers)
 
     try {
@@ -122,7 +181,10 @@ export default {
       const token = bearer(request)
       const admin = token ? await tokenValid(env, token) : false
       if (token && !admin) return json({ error: 'session expired' }, 401, headers)
-      if (route !== 'list' && !admin) return json({ error: 'not signed in' }, 401, headers)
+      if (!admin && !PUBLIC.has(route)) return json({ error: 'not signed in' }, 401, headers)
+
+      if (route === 'claim' || route === 'unclaim')
+        return await claim(request, env, headers, route, Number(id))
 
       if (route === 'list') {
         const sql = admin
@@ -183,6 +245,9 @@ export default {
         sets.push('bought_at = ?')
         args.push(value.bought ? now : null)
       }
+      // Back on the list is a fresh start: whoever claimed it has delivered.
+      if (value.claimed === false || value.bought === false)
+        sets.push('claimed_at = NULL', 'claim_key = NULL')
       const row = await env.DB.prepare(
         `UPDATE items SET ${sets.join(', ')} WHERE id = ? RETURNING *`,
       )

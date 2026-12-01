@@ -31,7 +31,10 @@ deploys, the custom-domain cutover and repo settings.
   `gifts.html` so browsers never mix a new page with an old script (a test
   fails on a stale stamp).
 - **Gift-registry writes always need the admin session**, and anything from the
-  database reaches the page as text, never HTML (tests pin both).
+  database reaches the page as text, never HTML (tests pin both). The one
+  exception is a visitor's "I bought this" claim: rate limited, undone only
+  with its own key or by the owner, and never enough to take an item off the
+  list.
 - The footer's last line is **"A Spicy Al Software Solution"** (test-pinned).
 - A behavior change comes with a test in `tests/` that fails without it, and
   with its docs updated in the same PR.

@@ -37,6 +37,7 @@ beforeEach(() => {
     SESSION_SECRET: 's'.repeat(64),
     DB: fakeD1(),
     LOGIN_LIMITER: { limit: async () => ({ success: true }) },
+    CLAIM_LIMITER: { limit: async () => ({ success: true }) },
   }
 })
 
@@ -82,6 +83,12 @@ test('worker: answers the CORS preflight, and refuses foreign origins and unknow
     ['PATCH', '/items'],
     ['DELETE', '/items/abc'],
     ['DELETE', '/items/0'],
+    ['GET', '/items/1/claim'],
+    ['PATCH', '/items/1/claim'],
+    ['POST', '/items/0/claim'],
+    ['POST', '/items/1/claim/x'],
+    ['PATCH', '/item'],
+    ['POST', '/claim'],
   ]) {
     assert.equal((await call(method, path)).status, 404, `${method} ${path}`)
   }
@@ -199,6 +206,7 @@ test('worker: an added item appears for everyone, newest first, with its details
         { label: '', url: 'https://shoes.example/other' },
       ],
       bought: false,
+      claimed: false,
       priceMin: null,
       priceMax: null,
     },
@@ -208,6 +216,7 @@ test('worker: an added item appears for everyone, newest first, with its details
       details: 'Wilson US Open Extra Duty',
       links: [],
       bought: false,
+      claimed: false,
       priceMin: null,
       priceMax: null,
     },
@@ -255,6 +264,7 @@ test('worker: editing changes only the fields sent; deleting removes the row', a
     details: 'Size 8, black',
     links: [{ label: '', url: 'https://shoes.example/' }],
     bought: false,
+    claimed: false,
     priceMin: null,
     priceMax: null,
   })
@@ -318,6 +328,8 @@ test('worker: rejects bad items and oversized bodies, and stores nothing', async
   for (const body of [
     {},
     { bought: 'yes' },
+    { claimed: true },
+    { claimed: 'no' },
     { title: '' },
     { links: [{ url: 'ftp://x.example' }] },
   ]) {
@@ -348,6 +360,126 @@ test('worker: a database failure is a logged 500 that leaks no secret', async ()
   }
   assert.match(logged.join('\n'), /D1_DOWN/)
   assert.doesNotMatch(logged.join('\n'), new RegExp(`${PASSWORD}|${token}`))
+})
+
+test('worker: anyone can flag an item as bought; it stays listed and only its maker or the owner can undo that', async () => {
+  const token = await signIn()
+  await call('POST', '/items', { token, body: { title: 'Tennis balls', details: 'Wilson' } })
+  await call('POST', '/items', { token, body: { title: 'Sneakers' } })
+  const before = (await call('GET', '/items')).data.items[1]
+
+  const claim = await call('POST', '/items/1/claim')
+  assert.equal(claim.status, 200)
+  assert.match(claim.data.undo, /^[0-9a-f]{64}$/)
+  // Nothing else about the item moves, and it is still on everyone's list.
+  assert.deepEqual(claim.data.item, { ...before, claimed: true })
+  const listed = (await call('GET', '/items')).data.items
+  assert.deepEqual(
+    listed.map((i) => [i.title, i.claimed, i.bought]),
+    [
+      ['Sneakers', false, false],
+      ['Tennis balls', true, false],
+    ],
+  )
+  // The undo key never rides along with the list, and is not stored as is.
+  assert.doesNotMatch(JSON.stringify(listed), /claim_key|claimKey|undo/)
+  const stored = env.DB.raw.prepare('SELECT claim_key FROM items WHERE id = 1').get().claim_key
+  assert.match(stored, /^[0-9a-f]{64}$/)
+  assert.notEqual(stored, claim.data.undo)
+  // Its hash is no key either.
+  assert.equal((await call('DELETE', '/items/1/claim', { body: { undo: stored } })).status, 403)
+
+  // A second buyer is told, and gets no key to the first one's claim.
+  const second = await call('POST', '/items/1/claim')
+  assert.equal(second.status, 409)
+  assert.equal(second.data.undo, undefined)
+
+  // Undoing takes the key from that claim, for that item.
+  const other = await call('POST', '/items/2/claim')
+  for (const undo of [undefined, 7, 'nope', '0'.repeat(64), other.data.undo]) {
+    const res = await call('DELETE', '/items/1/claim', { body: { undo } })
+    assert.equal(res.status, 403, `undo ${undo}`)
+  }
+  assert.equal((await call('DELETE', '/items/1/claim', { body: '{ not json' })).status, 400)
+  assert.equal((await call('GET', '/items')).data.items[1].claimed, true)
+  const undone = await call('DELETE', '/items/1/claim', { body: { undo: claim.data.undo } })
+  assert.equal(undone.status, 200)
+  assert.equal(undone.data.item.claimed, false)
+  // A spent key does not work on the next person's claim, even one made in
+  // the same millisecond.
+  await call('POST', '/items/1/claim')
+  const replay = await call('DELETE', '/items/1/claim', { body: { undo: claim.data.undo } })
+  assert.equal(replay.status, 403)
+
+  // The owner clears a claim without any key; a visitor cannot use that route.
+  assert.equal((await call('PATCH', '/items/1', { body: { claimed: false } })).status, 401)
+  const cleared = await call('PATCH', '/items/1', { token, body: { claimed: false } })
+  assert.equal(cleared.data.item.claimed, false)
+  assert.equal(env.DB.raw.prepare('SELECT claim_key FROM items WHERE id = 1').get().claim_key, null)
+
+  // A claim is not a purchase: only the owner takes an item off the list.
+  assert.equal((await call('PATCH', '/items/2', { body: { bought: true } })).status, 401)
+  assert.deepEqual(titles(await call('GET', '/items')), ['Sneakers', 'Tennis balls'])
+  // Once bought, an item is as good as gone to visitors, its old key included.
+  await call('PATCH', '/items/2', { token, body: { bought: true } })
+  assert.equal((await call('POST', '/items/2/claim')).status, 404)
+  const late = await call('DELETE', '/items/2/claim', { body: { undo: other.data.undo } })
+  assert.equal(late.status, 403)
+  assert.equal((await call('POST', '/items/99/claim')).status, 404)
+  // Put back on the list, it starts unclaimed.
+  const back = await call('PATCH', '/items/2', { token, body: { bought: false } })
+  assert.equal(back.data.item.claimed, false)
+})
+
+test('worker: claims are rate limited per IP, fail closed, and reject foreign origins and bad sessions', async () => {
+  const token = await signIn()
+  await call('POST', '/items', { token, body: { title: 'Tennis balls' } })
+  const claimed = () => env.DB.raw.prepare('SELECT claimed_at FROM items').get().claimed_at
+  const both = async (status, opts, label) => {
+    assert.equal((await call('POST', '/items/1/claim', opts)).status, status, label)
+    const undo = { ...opts, body: { undo: '0'.repeat(64) } }
+    assert.equal((await call('DELETE', '/items/1/claim', undo)).status, status, label)
+  }
+  await both(403, { origin: 'https://evil.example' }, 'foreign origin')
+  // A presented session must be good here too.
+  await both(401, { token: 'garbage' }, 'bad session')
+
+  const keys = []
+  env.CLAIM_LIMITER = {
+    limit: async ({ key }) => {
+      keys.push(key)
+      return { success: false }
+    },
+  }
+  await both(429, {}, 'over the limit')
+  assert.deepEqual(keys, ['203.0.113.7', '203.0.113.7'])
+
+  env.CLAIM_LIMITER = undefined
+  await both(503, {}, 'no limiter')
+  env.CLAIM_LIMITER = { limit: async () => ({ success: true }) }
+  assert.equal(claimed(), null, 'nothing was claimed along the way')
+  // With everything back in place the same call goes through.
+  assert.equal((await call('POST', '/items/1/claim')).status, 200)
+})
+
+test('gifts page: "I bought this" asks first, warns whoever opens a claimed item, and keeps its undo key', () => {
+  assert.match(js, /button\('🤫 I bought this', function \(\) \{\s*claim\(item\)/)
+  assert.match(js, /window\.confirm\(\s*'Mark "'/)
+  assert.match(js, /someone has already bought this one/)
+  // The warning is drawn for a claimed item on the list, never a summary badge:
+  // the list itself looks the same, so the surprise holds at a glance.
+  assert.match(
+    js,
+    /if \(item\.claimed && !item\.bought\) \{\s*var note = el\('div', 'gift-claimed'\)/,
+  )
+  // Visitor calls leave the owner's session out; the undo key stays in this browser.
+  assert.match(js, /api\('POST', '\/items\/' \+ item\.id \+ '\/claim', null, true\)/)
+  assert.match(js, /if \(token && !asVisitor\) headers\.Authorization/)
+  assert.match(js, /claims\[item\.id\] = data\.undo/)
+  assert.match(js, /\{ undo: claims\[item\.id\] \}, true\)/)
+  // Only the owner's tools offer to clear someone else's claim.
+  assert.match(js, /change\(item, \{ claimed: false \}\)/)
+  assert.match(page, /tap “I bought this”/)
 })
 
 test('lib: cleanItem trims, normalises the link and ignores fields it does not know', () => {
@@ -425,6 +557,7 @@ test('migrations: the first registry, migrated, has the same columns as schema.s
   )
   old.exec(read('worker', 'gifts', 'migrate-001-price.sql'))
   old.exec(read('worker', 'gifts', 'migrate-002-links.sql'))
+  old.exec(read('worker', 'gifts', 'migrate-003-claims.sql'))
   assert.deepEqual(columns(old), columns(env.DB.raw))
   assert.deepEqual(
     old
@@ -707,8 +840,11 @@ test("gifts worker config: the live site's origin is allowed, the database and l
   assert.ok(!origins.includes('*'), 'ALLOWED_ORIGIN must not be a wildcard')
   assert.match(wrangler, /^\[\[d1_databases\]\]\nbinding = "DB"$/m)
   assert.match(wrangler, /^\[\[ratelimits\]\]\nname = "LOGIN_LIMITER"$/m)
+  assert.match(wrangler, /^\[\[ratelimits\]\]\nname = "CLAIM_LIMITER"$/m)
   // Rate-limit namespaces are account-wide: sharing one would pool the bug
-  // worker's reports with password attempts.
-  const ns = (toml) => toml.match(/^namespace_id = "(\d+)"$/m)?.[1]
-  assert.notEqual(ns(wrangler), ns(read('worker', 'wrangler.toml')))
+  // worker's reports with password attempts, or claims with either.
+  const ns = (toml) => [...toml.matchAll(/^namespace_id = "(\d+)"$/gm)].map((m) => m[1])
+  const all = [...ns(wrangler), ...ns(read('worker', 'wrangler.toml'))]
+  assert.equal(all.length, 3)
+  assert.equal(new Set(all).size, all.length, `shared rate-limit namespace: ${all}`)
 })

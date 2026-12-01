@@ -36,6 +36,16 @@ namespace_id = "7002"
   limit = 5
   period = 60
 
+# Per-IP limit on the one thing a visitor can write: "I bought this" and its
+# undo. 10 / 60 s per IP. Both answer 503 without it.
+[[ratelimits]]
+name = "CLAIM_LIMITER"
+namespace_id = "7003"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
 # --- Secrets -----------------------------------------------------------------
 # ADMIN_PASSWORD  REQUIRED (`npm run gifts:secret`): the admin password, 12+ characters
 # SESSION_SECRET  REQUIRED (`npm run gifts:session-secret`): random key that signs sessions

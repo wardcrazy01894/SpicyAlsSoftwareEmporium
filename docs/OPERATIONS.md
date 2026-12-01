@@ -149,7 +149,8 @@ worker's log, which records GitHub's status and error body (never the token).
 
 `site/gifts.html` ("🎁 Get me a gift" in the nav) is Al's wish list. The items
 live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
-(`worker/gifts/`). Anyone can read the list; only the owner can change it.
+(`worker/gifts/`). Anyone can read the list; only the owner can change it,
+apart from one flag any visitor can set: "I bought this".
 
 - **What visitors see:** each unbought item as a title with its price, if it
   has one; tapping it opens the details and up to five links, each a button with its
@@ -157,6 +158,16 @@ live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
   has a price, a _Sort by_ menu offers price low to high (the default, by the
   bottom of each range), price high to low (by the top) and newest first;
   unpriced items go last in the price orders.
+- **"I bought this":** an opened item offers the button to everyone. It asks
+  first, then sets `claimed_at` and nothing else: the item **stays on the
+  list** and looks the same until someone opens it, when a notice says it has
+  already been bought. The browser that claimed it keeps an undo key in
+  `localStorage` and shows _Undo_ instead; nobody else can take the claim
+  back. A claim never takes an item off the list: only the owner's _Mark as
+  bought_ does that. Signed in, the owner sees the same notice on opening the
+  item (so opening items spoils the surprise) plus _Clear "already bought"_
+  for a claim made by mistake or mischief. Putting a bought item back on the
+  list clears its claim too.
 - **Links** are typed one per line in the owner's form. A name in front of the
   address (`Example pair https://…`) becomes the button's text; without one it
   says "See it".
@@ -172,14 +183,22 @@ live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
   all happen on the page and are live at once: no PR, no deploy. The repo holds
   only the table's shape and the one-time starter items.
 - **API:** `GET /items` (public; with a session, bought items too),
-  `POST /login`, `POST /items`, `PATCH /items/:id`, `DELETE /items/:id`.
+  `POST /login`, `POST /items`, `PATCH /items/:id`, `DELETE /items/:id`, and
+  for visitors `POST /items/:id/claim` (answers with the undo key) and
+  `DELETE /items/:id/claim` (takes `{ undo }`).
 - **Where the page finds it:** the `data-gifts-endpoint` attribute in
   `site/gifts.html`.
 - **Venmo:** the `data-venmo` attribute in `site/gifts.html` holds the Venmo
   username without the `@`. While it is empty the Venmo block stays hidden.
 - **Without JavaScript** the page says the list needs it. This is the one page
   where that is unavoidable: the list is live data.
-- **Hardening:** every write needs the session. Sessions are signed with a
+- **Hardening:** every write needs the session, except the claim flag. A
+  visitor can set that one timestamp on a listed, unclaimed item and clear it
+  again with the key their own claim returned (random per claim; the
+  database keeps only its hash). Both calls share a limit of 10 per IP per
+  60 s and fail closed (503) without the `CLAIM_LIMITER` binding.
+  The worst a stranger can do is flag items as bought, which the owner
+  clears. Sessions are signed with a
   random `SESSION_SECRET` mixed with the password, so a leaked token cannot be
   used to guess the password. **Sign out only forgets the session on that
   device**: the token itself stays valid until its 30 days are up. To end every
@@ -220,7 +239,9 @@ A migration is not re-runnable and has no undo script: if one goes wrong,
 (D1 keeps 30 days). Between a migration that removes a column and the deploy
 that follows it, the old worker's owner actions can fail, so run the two back
 to back. Migrations so far: `migrate-001-price.sql` (price range),
-`migrate-002-links.sql` (a list of named links instead of one `url`).
+`migrate-002-links.sql` (a list of named links instead of one `url`),
+`migrate-003-claims.sql` (`claimed_at` and `claim_key`, a visitor's "I bought this"; it only
+adds columns, so the worker before it keeps working).
 
 **Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) and
 `SESSION_SECRET=...` (32+ characters) in
