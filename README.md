@@ -53,6 +53,7 @@ site/
   styles.css    design tokens (light + dark) and layout
   app.js        theme toggle, "Surprise me", "played today" badges, bug-report form
   gifts.js      loads the wish list; add / mark bought / edit / delete once signed in
+  gifts-price.js   price-range text and sorting for the wish list
   covers/       960×600 JPEG card covers (16:10)
   og-image.png  1200×630 share image
   favicon.svg
@@ -69,6 +70,7 @@ Two things have a backend, each a Cloudflare Worker deployed by hand:
   here; without JavaScript, or if the worker is down, it hands over to GitHub's
   own issue form. [`docs/OPERATIONS.md`](docs/OPERATIONS.md#bug-reports).
 - The **🎁 Get me a gift** page reads Al's wish list from `emporium-gifts`.
+  Items can carry a price or a price range and be sorted by it.
   Anyone can read it; only Al, signed in with a password, can add items, edit
   them, or mark them bought (which hides them but keeps the record).
   [`docs/OPERATIONS.md`](docs/OPERATIONS.md#gift-registry).

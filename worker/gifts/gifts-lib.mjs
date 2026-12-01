@@ -9,6 +9,7 @@ import { allowedOrigins } from '../bug-report-lib.mjs'
 export const MAX_TITLE = 80
 export const MAX_DETAILS = 1_000
 export const MAX_URL = 500
+export const MAX_PRICE = 1_000_000
 export const MIN_PASSWORD = 12
 export const MIN_SESSION_SECRET = 32
 export const SESSION_SECONDS = 30 * 24 * 60 * 60
@@ -124,6 +125,20 @@ export function cleanItem(body, { partial = false } = {}) {
     value.url = parsed.href
     if (value.url.length > MAX_URL) return { error: `url is too long (max ${MAX_URL})` }
   }
+  // The two ends of the price travel together: sending either one sets both,
+  // so a PATCH can never leave half of an old range behind.
+  if (body.priceMin !== undefined || body.priceMax !== undefined) {
+    const ends = [body.priceMin ?? null, body.priceMax ?? null]
+    for (const n of ends) {
+      if (n !== null && !(Number.isInteger(n) && n >= 0 && n <= MAX_PRICE))
+        return { error: `a price must be a whole number of dollars, 0 to ${MAX_PRICE}` }
+    }
+    // One end alone is a single price.
+    const [min, max] = [ends[0] ?? ends[1], ends[1] ?? ends[0]]
+    if (min !== null && min > max) return { error: 'the low price is above the high price' }
+    value.priceMin = min
+    value.priceMax = max
+  }
   if (partial && body.bought !== undefined) {
     if (typeof body.bought !== 'boolean') return { error: 'bought must be true or false' }
     value.bought = body.bought
@@ -140,5 +155,7 @@ export function publicItem(row) {
     details: row.details,
     url: row.url,
     bought: row.bought_at != null,
+    priceMin: row.price_min ?? null,
+    priceMax: row.price_max ?? null,
   }
 }

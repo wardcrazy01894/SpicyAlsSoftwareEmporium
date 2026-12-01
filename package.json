@@ -19,6 +19,7 @@
     "gifts:db:create": "npx wrangler@4 d1 create emporium-gifts",
     "gifts:schema": "npx wrangler@4 d1 execute emporium-gifts --remote --file worker/gifts/schema.sql -c worker/gifts/wrangler.toml",
     "gifts:schema:local": "npx wrangler@4 d1 execute emporium-gifts --local --file worker/gifts/schema.sql -c worker/gifts/wrangler.toml",
+    "gifts:migrate": "npx wrangler@4 d1 execute emporium-gifts --remote -c worker/gifts/wrangler.toml",
     "gifts:seed": "npx wrangler@4 d1 execute emporium-gifts --remote --file worker/gifts/seed.sql -c worker/gifts/wrangler.toml",
     "gifts:seed:local": "npx wrangler@4 d1 execute emporium-gifts --local --file worker/gifts/seed.sql -c worker/gifts/wrangler.toml",
     "gifts:secret": "npx wrangler@4 secret put ADMIN_PASSWORD -c worker/gifts/wrangler.toml",

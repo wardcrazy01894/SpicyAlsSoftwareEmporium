@@ -151,8 +151,13 @@ worker's log, which records GitHub's status and error body (never the token).
 live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
 (`worker/gifts/`). Anyone can read the list; only the owner can change it.
 
-- **What visitors see:** each unbought item as a title; tapping it opens the
-  details and an optional link. Bought items are never sent to them.
+- **What visitors see:** each unbought item as a title with its price, if it
+  has one; tapping it opens the details and an optional link. Once any item
+  has a price, a _Sort by_ menu offers newest first, price low to high (by the
+  bottom of each range) and price high to low (by the top); unpriced items go
+  last.
+- **Prices** are whole dollars and optional: a range (`$40–$120`), a single
+  price (fill in one box), or none. Bought items are never sent to them.
 - **Owner sign-in:** the footer's _Owner sign-in_ asks for the admin password.
   The worker answers with a session token (30 days) that the browser keeps in
   `localStorage`. Signed in, the page adds a form to add items, _Mark as
@@ -202,8 +207,11 @@ Not automatic, like the bug worker. Needs a Cloudflare login once
    printed URL in `data-gifts-endpoint` (a test checks its shape).
 5. Open the live page, sign in, add an item.
 
-Redeploy (step 4) after any change under `worker/gifts/`. A schema change is a
-new statement in `worker/gifts/schema.sql` plus step 2.
+Redeploy (step 4) after any change under `worker/gifts/`. A schema change goes
+in `worker/gifts/schema.sql` (for a fresh database) **and** in a new
+`worker/gifts/migrate-NNN-*.sql` for the live one, run once and before the
+deploy: `npm run gifts:migrate -- --file worker/gifts/migrate-NNN-*.sql`.
+Applied so far: `migrate-001-price.sql` (2026-11-30).
 
 **Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) and
 `SESSION_SECRET=...` (32+ characters) in
