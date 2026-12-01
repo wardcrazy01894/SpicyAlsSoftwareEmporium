@@ -54,6 +54,7 @@ site/
   app.js        theme toggle, "Surprise me", "played today" badges, bug-report form
   gifts.js      loads the wish list; add / mark bought / edit / delete once signed in
   gifts-price.js   price-range text and sorting for the wish list
+  gifts-links.js   the owner's "name + address" link lines, parsed and formatted
   covers/       960×600 JPEG card covers (16:10)
   og-image.png  1200×630 share image
   favicon.svg

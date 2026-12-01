@@ -4,8 +4,8 @@
  *   GET    /items        public: the items nobody has bought yet.
  *                        With an admin session: every item, bought ones too.
  *   POST   /login        { password } -> { token, expires }
- *   POST   /items        admin: { title, details?, url?, priceMin?, priceMax? } -> { item }
- *   PATCH  /items/:id    admin: any of { title, details, url, priceMin, priceMax,
+ *   POST   /items        admin: { title, details?, links?, priceMin?, priceMax? } -> { item }
+ *   PATCH  /items/:id    admin: any of { title, details, links, priceMin, priceMax,
  *                        bought } -> { item }
  *   DELETE /items/:id    admin: remove the row for good
  *
@@ -45,7 +45,8 @@ import {
   tokenValid,
 } from './gifts-lib.mjs'
 
-const MAX_BODY_BYTES = 5_000
+// Room for five links at their longest, in any script.
+const MAX_BODY_BYTES = 10_000
 
 function json(obj, status, headers) {
   return new Response(JSON.stringify(obj), {
@@ -148,12 +149,12 @@ export default {
         const { value, error: bad } = cleanItem(body)
         if (bad) return json({ error: bad }, 400, headers)
         const row = await env.DB.prepare(
-          'INSERT INTO items (title, details, url, price_min, price_max, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
+          'INSERT INTO items (title, details, links, price_min, price_max, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
         )
           .bind(
             value.title,
             value.details ?? '',
-            value.url ?? '',
+            JSON.stringify(value.links ?? []),
             value.priceMin ?? null,
             value.priceMax ?? null,
             now,
@@ -170,13 +171,13 @@ export default {
       for (const [col, field] of [
         ['title', 'title'],
         ['details', 'details'],
-        ['url', 'url'],
+        ['links', 'links'],
         ['price_min', 'priceMin'],
         ['price_max', 'priceMax'],
       ]) {
         if (value[field] === undefined) continue
         sets.push(`${col} = ?`)
-        args.push(value[field])
+        args.push(field === 'links' ? JSON.stringify(value.links) : value[field])
       }
       if (value.bought !== undefined) {
         sets.push('bought_at = ?')

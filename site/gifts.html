@@ -79,9 +79,9 @@
           <label class="gift-sort" data-gift-sort-wrap hidden>
             Sort by
             <select data-gift-sort>
-              <option value="new">Newest first</option>
               <option value="low">Price: low to high</option>
               <option value="high">Price: high to low</option>
+              <option value="new">Newest first</option>
             </select>
           </label>
           <p class="gift-status" role="status" data-gift-status>
@@ -124,15 +124,20 @@
               maxlength="1000"
               placeholder="Wilson US Open Extra Duty"
             ></textarea>
-            <label for="gift-url">A link to it (optional)</label>
-            <input
-              id="gift-url"
-              name="url"
-              type="url"
-              maxlength="500"
+            <label for="gift-links">Links (optional)</label>
+            <textarea
+              id="gift-links"
+              name="links"
+              rows="3"
+              maxlength="3000"
               autocomplete="off"
-              placeholder="https://"
-            />
+              aria-describedby="gift-links-note"
+              placeholder="Example pair https://shop.example/sneakers"
+            ></textarea>
+            <p class="bug-note" id="gift-links-note">
+              One link per line, up to five. Put a name in front of a link and its button says that
+              instead of “See it”.
+            </p>
             <div class="gift-price-row">
               <div>
                 <label for="gift-price-min">Price from ($)</label>
@@ -217,7 +222,8 @@
     </dialog>
 
     <script src="app.js" defer></script>
-    <script src="gifts-price.js" defer></script>
-    <script src="gifts.js" defer></script>
+    <script src="gifts-price.js?v=073b6aa6" defer></script>
+    <script src="gifts-links.js?v=81d0f5fd" defer></script>
+    <script src="gifts.js?v=734b7f24" defer></script>
   </body>
 </html>

@@ -152,10 +152,14 @@ live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
 (`worker/gifts/`). Anyone can read the list; only the owner can change it.
 
 - **What visitors see:** each unbought item as a title with its price, if it
-  has one; tapping it opens the details and an optional link. Once any item
-  has a price, a _Sort by_ menu offers newest first, price low to high (by the
-  bottom of each range) and price high to low (by the top); unpriced items go
-  last.
+  has one; tapping it opens the details and up to five links, each a button with its
+  own name. Once any item
+  has a price, a _Sort by_ menu offers price low to high (the default, by the
+  bottom of each range), price high to low (by the top) and newest first;
+  unpriced items go last in the price orders.
+- **Links** are typed one per line in the owner's form. A name in front of the
+  address (`Example pair https://…`) becomes the button's text; without one it
+  says "See it".
 - **Prices** are whole dollars and optional: a range (`$40–$120`), a single
   price (fill in one box), or none. Bought items are never sent to them.
 - **Owner sign-in:** the footer's _Owner sign-in_ asks for the admin password.
@@ -211,7 +215,12 @@ Redeploy (step 4) after any change under `worker/gifts/`. A schema change goes
 in `worker/gifts/schema.sql` (for a fresh database) **and** in a new
 `worker/gifts/migrate-NNN-*.sql` for the live one, run once and before the
 deploy: `npm run gifts:migrate -- --file worker/gifts/migrate-NNN-*.sql`.
-Migrations so far: `migrate-001-price.sql` (price range).
+A migration is not re-runnable and has no undo script: if one goes wrong,
+`wrangler d1 time-travel restore` puts the database back to a moment before it
+(D1 keeps 30 days). Between a migration that removes a column and the deploy
+that follows it, the old worker's owner actions can fail, so run the two back
+to back. Migrations so far: `migrate-001-price.sql` (price range),
+`migrate-002-links.sql` (a list of named links instead of one `url`).
 
 **Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) and
 `SESSION_SECRET=...` (32+ characters) in

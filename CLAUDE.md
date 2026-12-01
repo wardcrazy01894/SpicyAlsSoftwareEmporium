@@ -26,6 +26,10 @@ deploys, the custom-domain cutover and repo settings.
 - **The workers deploy by hand**, never on merge. After changing `worker/`
   (bug reports): `npm run bug:deploy`. After changing `worker/gifts/` (gift
   registry): `npm run gifts:deploy` (`docs/OPERATIONS.md`).
+- **After changing `gifts.js`, `gifts-price.js` or `gifts-links.js`, run
+  `npm run stamp`**: it refreshes the `?v=` hashes on the script tags in
+  `gifts.html` so browsers never mix a new page with an old script (a test
+  fails on a stale stamp).
 - **Gift-registry writes always need the admin session**, and anything from the
   database reaches the page as text, never HTML (tests pin both).
 - The footer's last line is **"A Spicy Al Software Solution"** (test-pinned).
@@ -40,6 +44,7 @@ npm install            # first time (prettier + html-validate)
 npm run dev            # serve site/ at http://localhost:8000
 npm run lint           # html-validate (index.html + gifts.html)
 npm run format         # prettier --write (format:check in CI)
+npm run stamp          # refresh the script hashes in gifts.html
 npm test               # node --test
 ```
 

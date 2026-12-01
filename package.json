@@ -12,6 +12,7 @@
     "lint": "html-validate site/index.html site/gifts.html",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "stamp": "node scripts/stamp-assets.mjs",
     "test": "node --test \"tests/*.test.mjs\"",
     "bug:secret": "npx wrangler@4 secret put GH_TOKEN -c worker/wrangler.toml",
     "bug:deploy": "npx wrangler@4 deploy -c worker/wrangler.toml",

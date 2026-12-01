@@ -9,6 +9,8 @@ import { allowedOrigins } from '../bug-report-lib.mjs'
 export const MAX_TITLE = 80
 export const MAX_DETAILS = 1_000
 export const MAX_URL = 500
+export const MAX_LINKS = 5
+export const MAX_LINK_LABEL = 40
 export const MAX_PRICE = 1_000_000
 export const MIN_PASSWORD = 12
 export const MIN_SESSION_SECRET = 32
@@ -110,20 +112,36 @@ export function cleanItem(body, { partial = false } = {}) {
     value[key] = v
     return null
   }
-  const error =
-    text('title', MAX_TITLE, true) ?? text('details', MAX_DETAILS, false) ?? text('url', MAX_URL)
+  const error = text('title', MAX_TITLE, true) ?? text('details', MAX_DETAILS, false)
   if (error) return { error }
-  if (value.url) {
-    // Only a real https link is ever stored, so the page can use it as an href.
-    let parsed
-    try {
-      parsed = new URL(value.url)
-    } catch {
-      return { error: 'url is not a valid link' }
+  // The field links replaced. A page old enough to send it must hear that its
+  // link was not saved, not be told all is well.
+  if (body.url !== undefined) return { error: 'this page is out of date: reload it and try again' }
+  // The whole list is replaced at once. Only real https links are ever stored,
+  // so the page can use them as hrefs.
+  if (body.links !== undefined) {
+    if (!Array.isArray(body.links)) return { error: 'links must be a list' }
+    if (body.links.length > MAX_LINKS) return { error: `too many links (max ${MAX_LINKS})` }
+    value.links = []
+    for (const link of body.links) {
+      if (!link || typeof link !== 'object' || typeof link.url !== 'string')
+        return { error: 'every link needs a url' }
+      if (link.label !== undefined && typeof link.label !== 'string')
+        return { error: 'a link name must be text' }
+      const label = (link.label ?? '').replace(/\s+/g, ' ').trim()
+      if (label.length > MAX_LINK_LABEL)
+        return { error: `a link name is too long (max ${MAX_LINK_LABEL})` }
+      if (link.url.length > MAX_URL) return { error: `a link is too long (max ${MAX_URL})` }
+      let parsed
+      try {
+        parsed = new URL(link.url.trim())
+      } catch {
+        return { error: 'a link is not a valid address' }
+      }
+      if (parsed.protocol !== 'https:') return { error: 'links must start with https://' }
+      if (parsed.href.length > MAX_URL) return { error: `a link is too long (max ${MAX_URL})` }
+      value.links.push({ label, url: parsed.href })
     }
-    if (parsed.protocol !== 'https:') return { error: 'url must start with https://' }
-    value.url = parsed.href
-    if (value.url.length > MAX_URL) return { error: `url is too long (max ${MAX_URL})` }
   }
   // The two ends of the price travel together: sending either one sets both,
   // so a PATCH can never leave half of an old range behind.
@@ -147,13 +165,28 @@ export function cleanItem(body, { partial = false } = {}) {
   return { value }
 }
 
+/** The stored JSON list, or [] if it is somehow not one: a bad row must not
+ *  take the whole list down. */
+function storedLinks(text) {
+  try {
+    const list = JSON.parse(text ?? '[]')
+    return Array.isArray(list)
+      ? list
+          .filter((l) => l && typeof l.url === 'string' && l.url.startsWith('https://'))
+          .map((l) => ({ label: typeof l.label === 'string' ? l.label : '', url: l.url }))
+      : []
+  } catch {
+    return []
+  }
+}
+
 /** A database row as the page sees it. */
 export function publicItem(row) {
   return {
     id: row.id,
     title: row.title,
     details: row.details,
-    url: row.url,
+    links: storedLinks(row.links),
     bought: row.bought_at != null,
     priceMin: row.price_min ?? null,
     priceMax: row.price_max ?? null,

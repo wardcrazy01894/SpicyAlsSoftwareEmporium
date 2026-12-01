@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { STAMPED, stamp } from '../scripts/stamp-assets.mjs'
 import handler from '../worker/gifts/gifts.mjs'
 import { cleanItem, issueToken, SESSION_SECONDS, tokenValid } from '../worker/gifts/gifts-lib.mjs'
 
@@ -180,7 +181,10 @@ test('worker: an added item appears for everyone, newest first, with its details
     body: {
       title: 'Sneakers',
       details: 'Size 8.\nBlack, minimal logos, white bottoms.',
-      url: 'https://shoes.example/pair',
+      links: [
+        { label: '  Example   pair ', url: 'https://shoes.example/pair' },
+        { url: 'https://shoes.example/other' },
+      ],
     },
   })
   const pub = await call('GET', '/items')
@@ -190,7 +194,10 @@ test('worker: an added item appears for everyone, newest first, with its details
       id: 2,
       title: 'Sneakers',
       details: 'Size 8.\nBlack, minimal logos, white bottoms.',
-      url: 'https://shoes.example/pair',
+      links: [
+        { label: 'Example pair', url: 'https://shoes.example/pair' },
+        { label: '', url: 'https://shoes.example/other' },
+      ],
       bought: false,
       priceMin: null,
       priceMax: null,
@@ -199,7 +206,7 @@ test('worker: an added item appears for everyone, newest first, with its details
       id: 1,
       title: 'Tennis balls',
       details: 'Wilson US Open Extra Duty',
-      url: '',
+      links: [],
       bought: false,
       priceMin: null,
       priceMax: null,
@@ -239,19 +246,25 @@ test('worker: editing changes only the fields sent; deleting removes the row', a
   const token = await signIn()
   await call('POST', '/items', {
     token,
-    body: { title: 'Sneakers', details: 'Size 8', url: 'https://shoes.example/' },
+    body: { title: 'Sneakers', details: 'Size 8', links: [{ url: 'https://shoes.example/' }] },
   })
   const edit = await call('PATCH', '/items/1', { token, body: { details: 'Size 8, black' } })
   assert.deepEqual(edit.data.item, {
     id: 1,
     title: 'Sneakers',
     details: 'Size 8, black',
-    url: 'https://shoes.example/',
+    links: [{ label: '', url: 'https://shoes.example/' }],
     bought: false,
     priceMin: null,
     priceMax: null,
   })
-  assert.equal((await call('PATCH', '/items/1', { token, body: { url: '' } })).data.item.url, '')
+  // The list is replaced whole: sending one link drops the rest, [] clears it.
+  const relink = async (links) =>
+    (await call('PATCH', '/items/1', { token, body: { links } })).data.item.links
+  assert.deepEqual(await relink([{ label: 'New', url: 'https://new.example/a' }]), [
+    { label: 'New', url: 'https://new.example/a' },
+  ])
+  assert.deepEqual(await relink([]), [])
   assert.equal((await call('PATCH', '/items/99', { token, body: { title: 'x' } })).status, 404)
   assert.equal((await call('DELETE', '/items/99', { token })).status, 404)
   assert.equal((await call('DELETE', '/items/1', { token })).status, 200)
@@ -267,18 +280,47 @@ test('worker: rejects bad items and oversized bodies, and stores nothing', async
     { title: 7 },
     { title: 'x'.repeat(81) },
     { title: 'ok', details: 'x'.repeat(1001) },
-    { title: 'ok', url: 'javascript:alert(1)' },
-    { title: 'ok', url: 'http://insecure.example/' },
-    { title: 'ok', url: 'not a link' },
+    { title: 'ok', links: [{ url: 'javascript:alert(1)' }] },
+    { title: 'ok', links: [{ url: 'http://insecure.example/' }] },
+    { title: 'ok', links: [{ url: 'not a link' }] },
+    { title: 'ok', links: [{ label: 'no address' }] },
+    { title: 'ok', links: [{ label: 7, url: 'https://x.example/' }] },
+    { title: 'ok', links: [{ label: 'x'.repeat(41), url: 'https://x.example/' }] },
+    { title: 'ok', links: [{ url: `https://x.example/${'p'.repeat(500)}` }] },
+    { title: 'ok', links: ['https://x.example/'] },
+    { title: 'ok', links: 'https://x.example/' },
+    { title: 'ok', links: Array.from({ length: 6 }, () => ({ url: 'https://x.example/' })) },
     ['title'],
     '{ not json',
   ]) {
     assert.equal((await add(body)).status, 400, JSON.stringify(body))
   }
   assert.equal((await add({ title: 'ok' }, { 'Content-Length': '999999' })).status, 413)
-  assert.equal((await add({ title: 'ok', details: 'x'.repeat(9000) })).status, 413)
+  assert.equal((await add({ title: 'ok', details: 'x'.repeat(11_000) })).status, 413)
+  // A page from before named links still sends `url`: refuse it out loud
+  // rather than save the item without its link.
+  const stale = await add({ title: 'ok', url: 'https://x.example/' })
+  assert.equal(stale.status, 400)
+  assert.match(stale.data.error, /out of date/)
+  // The limits themselves are allowed: five links, a 40-character name, and a
+  // body of five long non-ASCII links (each é is stored as six characters).
+  const full = await add({
+    title: 'ok',
+    links: Array.from({ length: 5 }, (_, i) => ({
+      label: 'x'.repeat(40),
+      url: `https://x.example/${i}/${'é'.repeat(70)}`,
+    })),
+  })
+  assert.equal(full.status, 201)
+  assert.equal(full.data.item.links.length, 5)
+  await call('DELETE', `/items/${full.data.item.id}`, { token })
   await add({ title: 'Real one' })
-  for (const body of [{}, { bought: 'yes' }, { title: '' }, { url: 'ftp://x.example' }]) {
+  for (const body of [
+    {},
+    { bought: 'yes' },
+    { title: '' },
+    { links: [{ url: 'ftp://x.example' }] },
+  ]) {
     const res = await call('PATCH', '/items/1', { token, body })
     assert.equal(res.status, 400, JSON.stringify(body))
   }
@@ -310,9 +352,14 @@ test('worker: a database failure is a logged 500 that leaks no secret', async ()
 
 test('lib: cleanItem trims, normalises the link and ignores fields it does not know', () => {
   assert.deepEqual(
-    cleanItem({ title: ' a ', details: 'b\r\nc', url: 'https://x.example', evil: 1 }),
+    cleanItem({
+      title: ' a ',
+      details: 'b\r\nc',
+      links: [{ url: ' https://x.example ', evil: 2 }],
+      evil: 1,
+    }),
     {
-      value: { title: 'a', details: 'b\nc', url: 'https://x.example/' },
+      value: { title: 'a', details: 'b\nc', links: [{ label: '', url: 'https://x.example/' }] },
     },
   )
   // `bought` is only settable through a change, never on creation.
@@ -359,7 +406,7 @@ test('worker: a price is a range in whole dollars, set and cleared as a pair', a
   )
 })
 
-test('migrations: a registry from before prices ends up with the same columns as schema.sql', () => {
+test('migrations: the first registry, migrated, has the same columns as schema.sql and keeps its data', () => {
   const columns = (db) =>
     db
       .prepare('PRAGMA table_info(items)')
@@ -373,12 +420,124 @@ test('migrations: a registry from before prices ends up with the same columns as
     details TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL, bought_at TEXT)`)
   old.exec("INSERT INTO items (title, created_at) VALUES ('kept', 'then')")
+  old.exec(
+    "INSERT INTO items (title, url, created_at) VALUES ('linked', 'https://shop.example/x', 'then')",
+  )
   old.exec(read('worker', 'gifts', 'migrate-001-price.sql'))
+  old.exec(read('worker', 'gifts', 'migrate-002-links.sql'))
   assert.deepEqual(columns(old), columns(env.DB.raw))
   assert.deepEqual(
-    { ...old.prepare('SELECT title, price_min, price_max FROM items').get() },
-    { title: 'kept', price_min: null, price_max: null },
+    old
+      .prepare('SELECT title, price_min, price_max, links FROM items ORDER BY id')
+      .all()
+      .map((r) => ({ ...r })),
+    [
+      { title: 'kept', price_min: null, price_max: null, links: '[]' },
+      // The old single link survives as the item's one unnamed link.
+      {
+        title: 'linked',
+        price_min: null,
+        price_max: null,
+        links: '[{"label":"","url":"https://shop.example/x"}]',
+      },
+    ],
   )
+})
+
+test("worker: a damaged links value hides that item's links, not the whole list", async () => {
+  const token = await signIn()
+  await call('POST', '/items', { token, body: { title: 'a' } })
+  await call('POST', '/items', { token, body: { title: 'b' } })
+  env.DB.raw.exec("UPDATE items SET links = 'not json' WHERE id = 1")
+  env.DB.raw.exec(
+    `UPDATE items SET links = '[{"url":"javascript:alert(1)"},{"url":"https://ok.example/"}]' WHERE id = 2`,
+  )
+  const pub = await call('GET', '/items')
+  assert.equal(pub.status, 200)
+  assert.deepEqual(
+    pub.data.items.map((i) => i.links),
+    [[{ label: '', url: 'https://ok.example/' }], []],
+  )
+})
+
+test('gifts-links.js: reads one link per line with an optional name, and round-trips', () => {
+  const ctx = {}
+  runInNewContext(read('site', 'gifts-links.js'), ctx)
+  const { parse, format, label, safe } = ctx.GiftLinks
+  const plain = (v) => JSON.parse(JSON.stringify(v))
+  const typed = [
+    'Example pair https://shoes.example/pair',
+    '',
+    '  https://shoes.example/other  ',
+    'Amazon list: https://amazon.example/list?id=1&x=2',
+    'The exact one - https://shop.example/a-b',
+  ].join('\n')
+  const { links } = parse(typed)
+  assert.deepEqual(plain(links), [
+    { label: 'Example pair', url: 'https://shoes.example/pair' },
+    { label: '', url: 'https://shoes.example/other' },
+    { label: 'Amazon list', url: 'https://amazon.example/list?id=1&x=2' },
+    { label: 'The exact one', url: 'https://shop.example/a-b' },
+  ])
+  assert.deepEqual(plain(parse('')), { links: [] })
+  const one = (line) => plain(parse(line).links)
+  // Windows line endings, an upper-case scheme, and punctuation that belongs
+  // to the sentence rather than the address.
+  assert.deepEqual(one('A https://a.example/x\r\nB https://b.example/y\r\n'), [
+    { label: 'A', url: 'https://a.example/x' },
+    { label: 'B', url: 'https://b.example/y' },
+  ])
+  assert.deepEqual(one('Shop HTTPS://a.example/x'), [{ label: 'Shop', url: 'HTTPS://a.example/x' }])
+  assert.deepEqual(one('Shop (https://a.example/x).'), [
+    { label: 'Shop', url: 'https://a.example/x' },
+  ])
+  assert.deepEqual(one('https://wiki.example/Ball_(sport)'), [
+    { label: '', url: 'https://wiki.example/Ball_(sport)' },
+  ])
+  // A name that is only separators is no name; one that mentions https keeps it.
+  assert.deepEqual(one('- | https://a.example/x'), [{ label: '', url: 'https://a.example/x' }])
+  assert.deepEqual(one('see https://old.example or https://a.example/x'), [
+    { label: 'see https://old.example or', url: 'https://a.example/x' },
+  ])
+  assert.deepEqual(plain(parse(format(links)).links), plain(links), 'edit form round-trip')
+  for (const bad of [
+    'just words',
+    'http://insecure.example/',
+    'https://a.example/ trailing words',
+  ]) {
+    assert.match(parse(bad).error, /https:\/\//, bad)
+  }
+  assert.equal(label({ label: 'Example pair', url: 'x' }), 'Example pair')
+  assert.equal(label({ label: '', url: 'x' }), 'See it')
+  assert.deepEqual(
+    plain(safe([{ url: 'javascript:alert(1)' }, { url: 'https://ok.example/' }, null])),
+    [{ url: 'https://ok.example/' }],
+  )
+  assert.deepEqual(plain(safe(undefined)), [], 'an older worker that sends no links')
+})
+
+test('gifts page: each script tag carries the hash of its file (run `npm run stamp`)', () => {
+  // Pages caches every file for ten minutes. Without the stamp a browser can
+  // pair the new page with an old script, which once dropped edits silently.
+  for (const file of STAMPED) {
+    assert.ok(
+      page.includes(`<script src="${file}?v=${stamp(file)}" defer></script>`),
+      `${file} changed: run \`npm run stamp\` and commit site/gifts.html`,
+    )
+  }
+})
+
+test('gifts page: links are typed one per line, and their helpers load before gifts.js', () => {
+  assert.ok(page.indexOf('src="gifts-links.js?') > 0)
+  assert.ok(page.indexOf('src="gifts-links.js?') < page.indexOf('src="gifts.js?'))
+  assert.match(page, /<textarea\s[^>]*id="gift-links"[^>]*aria-describedby="gift-links-note"/)
+  assert.match(js, /GiftLinks\.safe\(item\.links\)/)
+  // The link's text is set as text (el() uses textContent), never as HTML.
+  assert.match(js, /el\('a', 'key', GiftLinks\.label\(l\) \+ ' ↗'\)/)
+  assert.match(js, /if \(text\) node\.textContent = text/)
+  // An older cached page paired with this script says "reload" instead of crashing.
+  assert.match(js, /if \(!GiftPrice \|\| !GiftLinks \|\| !sortSelect\) \{/)
+  assert.match(js, /link\.rel = 'noopener'/)
 })
 
 test('gifts-price.js: shows a price or a range, and sorts by the right end of it', () => {
@@ -435,10 +594,11 @@ test('gifts-price.js: shows a price or a range, and sorts by the right end of it
 })
 
 test('gifts page: loads the price helpers before gifts.js, and offers the three sort orders', () => {
-  assert.ok(page.indexOf('src="gifts-price.js"') < page.indexOf('src="gifts.js"'))
-  assert.ok(page.indexOf('src="gifts-price.js"') > 0)
+  assert.ok(page.indexOf('src="gifts-price.js?') < page.indexOf('src="gifts.js?'))
+  assert.ok(page.indexOf('src="gifts-price.js?') > 0)
   const options = [...page.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1])
-  assert.deepEqual(options, ['new', 'low', 'high'])
+  // The first option is what a visitor gets: cheapest first.
+  assert.deepEqual(options, ['low', 'high', 'new'])
   assert.match(page, /<label class="gift-sort" data-gift-sort-wrap hidden>/)
   assert.match(js, /fill\(list, GiftPrice\.sort\(wanted, mode\)\)/)
   assert.match(js, /fill\(boughtList, GiftPrice\.sort\(bought, mode\)\)/)
@@ -487,7 +647,7 @@ test('gifts page: local URLs are relative and exist, external ones are https and
     ...tags('link').map((t) => attr(t, 'href')),
     ...tags('script').map((t) => attr(t, 'src')),
   ].filter(Boolean)
-  assert.ok(urls.includes('gifts.js') && urls.includes('styles.css') && urls.includes('./'))
+  assert.ok(urls.includes('styles.css') && urls.includes('./'))
   for (const u of urls) {
     if (/^[a-z]+:/.test(u)) {
       assert.match(u, /^https:\/\//, u)
