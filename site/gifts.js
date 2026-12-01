@@ -44,6 +44,25 @@
   } catch (e) {
     /* private mode: sign in again each visit */
   }
+  // "I bought this": the undo key the worker gave this browser, by item id.
+  var CLAIMS_KEY = 'emporium:gifts:claims'
+  var claims = {}
+  try {
+    var savedClaims = JSON.parse(localStorage.getItem(CLAIMS_KEY))
+    if (savedClaims && typeof savedClaims === 'object' && !Array.isArray(savedClaims))
+      claims = savedClaims
+  } catch (e) {
+    /* private mode or a damaged value: nothing to undo from here */
+  }
+  function saveClaims() {
+    try {
+      localStorage.setItem(CLAIMS_KEY, JSON.stringify(claims))
+    } catch (e) {
+      /* the undo then lasts until the tab closes */
+    }
+  }
+  var openId = null // the item to draw open again after a claim redraws the list
+  var claimMessage = '' // why the last claim on it did not go through
   var items = []
   var editing = null // the item loaded into the form, or null when adding
   var busy = false
@@ -59,11 +78,12 @@
   }
 
   // Resolves with the worker's JSON, or rejects with an Error carrying its
-  // message and HTTP status.
-  function api(method, path, body) {
+  // message and HTTP status. `asVisitor` leaves the session out, so the owner's
+  // expired one cannot fail something anyone may do.
+  function api(method, path, body, asVisitor) {
     var headers = {}
     if (body) headers['Content-Type'] = 'application/json'
-    if (token) headers.Authorization = 'Bearer ' + token
+    if (token && !asVisitor) headers.Authorization = 'Bearer ' + token
     return fetch(endpoint + path, {
       method: method,
       headers: headers,
@@ -101,10 +121,41 @@
     var details = el('details')
     var summary = el('summary')
     summary.appendChild(el('span', 'gift-title', item.title))
+    // Said on the list itself, before anyone opens the item or follows a link.
+    if (item.claimed && !item.bought) {
+      li.className = 'gift gift-is-claimed'
+      summary.appendChild(el('span', 'gift-taken', '🎁 Already bought'))
+    }
     var price = GiftPrice.text(item)
     if (price) summary.appendChild(el('span', 'gift-price', price))
     details.appendChild(summary)
+    if (item.id === openId) details.open = true
     var more = el('div', 'gift-more')
+    var mine = item.claimed && Object.prototype.hasOwnProperty.call(claims, item.id)
+    if (item.claimed && !item.bought) {
+      var note = el('div', 'gift-claimed')
+      note.setAttribute('role', 'note')
+      note.appendChild(
+        el('strong', 'gift-claimed-head', mine ? '🤫 You bought this one' : '🛑 Already bought'),
+      )
+      note.appendChild(
+        el(
+          'p',
+          '',
+          mine
+            ? 'You marked it as bought, and everyone else is told it’s taken.'
+            : 'Someone has already bought this one. Please pick something else, so Al doesn’t end up with two.',
+        ),
+      )
+      if (mine) {
+        note.appendChild(
+          button('Undo: I didn’t buy it', function () {
+            unclaim(item)
+          }),
+        )
+      }
+      more.appendChild(note)
+    }
     more.appendChild(
       item.details
         ? el('p', 'gift-details', item.details)
@@ -123,8 +174,36 @@
       })
       more.appendChild(linkRow)
     }
+    if (!item.claimed && !item.bought) {
+      var offer = el('div', 'gift-claim')
+      offer.appendChild(
+        button('🤫 I bought this', function () {
+          claim(item)
+        }),
+      )
+      offer.appendChild(
+        el(
+          'p',
+          'bug-note',
+          'It stays on the list, marked “Already bought”, so nobody else gets the same thing.',
+        ),
+      )
+      more.appendChild(offer)
+    }
+    if (item.id === openId && claimMessage) {
+      var problem = el('p', 'bug-error', claimMessage)
+      problem.setAttribute('role', 'alert')
+      more.appendChild(problem)
+    }
     if (token) {
       var tools = el('div', 'gift-tools')
+      if (item.claimed && !item.bought) {
+        tools.appendChild(
+          button('Clear “already bought”', function () {
+            change(item, { claimed: false })
+          }),
+        )
+      }
       tools.appendChild(
         item.bought
           ? button('↩ Put back on the list', function () {
@@ -190,6 +269,7 @@
     return api('GET', '/items').then(
       function (data) {
         items = Array.isArray(data.items) ? data.items : []
+        forgetStaleClaims()
         paint()
       },
       function (err) {
@@ -211,6 +291,78 @@
     )
   }
 
+  // ---- "I bought this", open to everyone ----
+  // An undo key is only good while its claim stands. Once the owner has
+  // cleared it or taken the item off the list, the key is dropped.
+  function forgetStaleClaims() {
+    var changed = false
+    Object.keys(claims).forEach(function (id) {
+      var stands = items.some(function (i) {
+        return String(i.id) === id && i.claimed && !i.bought
+      })
+      if (!stands) {
+        delete claims[id]
+        changed = true
+      }
+    })
+    if (changed) saveClaims()
+  }
+  function visitorRun(item, send) {
+    if (busy) return
+    setBusy(true)
+    openId = item.id
+    claimMessage = ''
+    var done = function () {
+      setBusy(false)
+    }
+    send()
+      .catch(function (err) {
+        // 409: somebody got there first. 403: the claim is no longer this
+        // browser's. Either way the redrawn list says what is true now.
+        if (err.status === 403) {
+          delete claims[item.id]
+          saveClaims()
+        }
+        if (err.status !== 409 && err.status !== 403) {
+          claimMessage =
+            err.status === 429
+              ? 'Too many tries. Wait a minute and try again.'
+              : "That didn't go through. Try again in a moment."
+        }
+      })
+      .then(load)
+      .then(done, done)
+  }
+  function claim(item) {
+    if (busy) return
+    if (
+      !window.confirm(
+        'Mark "' +
+          item.title +
+          '" as bought? It stays on the list, marked "Already bought" for everyone else.',
+      )
+    )
+      return
+    visitorRun(item, function () {
+      return api('POST', '/items/' + item.id + '/claim', null, true).then(function (data) {
+        if (data.undo) {
+          claims[item.id] = data.undo
+          saveClaims()
+        }
+      })
+    })
+  }
+  function unclaim(item) {
+    visitorRun(item, function () {
+      return api('DELETE', '/items/' + item.id + '/claim', { undo: claims[item.id] }, true).then(
+        function () {
+          delete claims[item.id]
+          saveClaims()
+        },
+      )
+    })
+  }
+
   // ---- owner actions ----
   function fail(err) {
     if (err.status === 401) {
@@ -225,14 +377,16 @@
     formError.hidden = false
     admin.scrollIntoView({ block: 'nearest' })
   }
-  // One change at a time. While it is in flight every owner button is
+  // One change at a time. While it is in flight every item button is
   // disabled, so a click is never silently dropped; `send` starts the request.
   function setBusy(on) {
     busy = on
     saveButton.disabled = on
-    document.querySelectorAll('.gift-tools button').forEach(function (b) {
-      b.disabled = on
-    })
+    document
+      .querySelectorAll('.gift-tools button, .gift-claim button, .gift-claimed button')
+      .forEach(function (b) {
+        b.disabled = on
+      })
   }
   function run(send) {
     if (busy) return
