@@ -672,6 +672,8 @@ section[id] {
   gap: 8px;
 }
 .gift-links .key {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   white-space: normal;
   text-align: center;
 }

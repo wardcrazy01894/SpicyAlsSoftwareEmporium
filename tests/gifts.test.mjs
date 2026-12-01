@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { STAMPED, stamp } from '../scripts/stamp-assets.mjs'
 import handler from '../worker/gifts/gifts.mjs'
 import { cleanItem, issueToken, SESSION_SECONDS, tokenValid } from '../worker/gifts/gifts-lib.mjs'
 
@@ -295,7 +296,24 @@ test('worker: rejects bad items and oversized bodies, and stores nothing', async
     assert.equal((await add(body)).status, 400, JSON.stringify(body))
   }
   assert.equal((await add({ title: 'ok' }, { 'Content-Length': '999999' })).status, 413)
-  assert.equal((await add({ title: 'ok', details: 'x'.repeat(9000) })).status, 413)
+  assert.equal((await add({ title: 'ok', details: 'x'.repeat(11_000) })).status, 413)
+  // A page from before named links still sends `url`: refuse it out loud
+  // rather than save the item without its link.
+  const stale = await add({ title: 'ok', url: 'https://x.example/' })
+  assert.equal(stale.status, 400)
+  assert.match(stale.data.error, /out of date/)
+  // The limits themselves are allowed: five links, a 40-character name, and a
+  // body of five long non-ASCII links (each é is stored as six characters).
+  const full = await add({
+    title: 'ok',
+    links: Array.from({ length: 5 }, (_, i) => ({
+      label: 'x'.repeat(40),
+      url: `https://x.example/${i}/${'é'.repeat(70)}`,
+    })),
+  })
+  assert.equal(full.status, 201)
+  assert.equal(full.data.item.links.length, 5)
+  await call('DELETE', `/items/${full.data.item.id}`, { token })
   await add({ title: 'Real one' })
   for (const body of [
     {},
@@ -462,6 +480,25 @@ test('gifts-links.js: reads one link per line with an optional name, and round-t
     { label: 'The exact one', url: 'https://shop.example/a-b' },
   ])
   assert.deepEqual(plain(parse('')), { links: [] })
+  const one = (line) => plain(parse(line).links)
+  // Windows line endings, an upper-case scheme, and punctuation that belongs
+  // to the sentence rather than the address.
+  assert.deepEqual(one('A https://a.example/x\r\nB https://b.example/y\r\n'), [
+    { label: 'A', url: 'https://a.example/x' },
+    { label: 'B', url: 'https://b.example/y' },
+  ])
+  assert.deepEqual(one('Shop HTTPS://a.example/x'), [{ label: 'Shop', url: 'HTTPS://a.example/x' }])
+  assert.deepEqual(one('Shop (https://a.example/x).'), [
+    { label: 'Shop', url: 'https://a.example/x' },
+  ])
+  assert.deepEqual(one('https://wiki.example/Ball_(sport)'), [
+    { label: '', url: 'https://wiki.example/Ball_(sport)' },
+  ])
+  // A name that is only separators is no name; one that mentions https keeps it.
+  assert.deepEqual(one('- | https://a.example/x'), [{ label: '', url: 'https://a.example/x' }])
+  assert.deepEqual(one('see https://old.example or https://a.example/x'), [
+    { label: 'see https://old.example or', url: 'https://a.example/x' },
+  ])
   assert.deepEqual(plain(parse(format(links)).links), plain(links), 'edit form round-trip')
   for (const bad of [
     'just words',
@@ -479,11 +516,27 @@ test('gifts-links.js: reads one link per line with an optional name, and round-t
   assert.deepEqual(plain(safe(undefined)), [], 'an older worker that sends no links')
 })
 
+test('gifts page: each script tag carries the hash of its file (run `npm run stamp`)', () => {
+  // Pages caches every file for ten minutes. Without the stamp a browser can
+  // pair the new page with an old script, which once dropped edits silently.
+  for (const file of STAMPED) {
+    assert.ok(
+      page.includes(`<script src="${file}?v=${stamp(file)}" defer></script>`),
+      `${file} changed: run \`npm run stamp\` and commit site/gifts.html`,
+    )
+  }
+})
+
 test('gifts page: links are typed one per line, and their helpers load before gifts.js', () => {
-  assert.ok(page.indexOf('src="gifts-links.js"') > 0)
-  assert.ok(page.indexOf('src="gifts-links.js"') < page.indexOf('src="gifts.js"'))
+  assert.ok(page.indexOf('src="gifts-links.js?') > 0)
+  assert.ok(page.indexOf('src="gifts-links.js?') < page.indexOf('src="gifts.js?'))
   assert.match(page, /<textarea\s[^>]*id="gift-links"[^>]*aria-describedby="gift-links-note"/)
   assert.match(js, /GiftLinks\.safe\(item\.links\)/)
+  // The link's text is set as text (el() uses textContent), never as HTML.
+  assert.match(js, /el\('a', 'key', GiftLinks\.label\(l\) \+ ' ↗'\)/)
+  assert.match(js, /if \(text\) node\.textContent = text/)
+  // An older cached page paired with this script says "reload" instead of crashing.
+  assert.match(js, /if \(!GiftPrice \|\| !GiftLinks \|\| !sortSelect\) \{/)
   assert.match(js, /link\.rel = 'noopener'/)
 })
 
@@ -541,8 +594,8 @@ test('gifts-price.js: shows a price or a range, and sorts by the right end of it
 })
 
 test('gifts page: loads the price helpers before gifts.js, and offers the three sort orders', () => {
-  assert.ok(page.indexOf('src="gifts-price.js"') < page.indexOf('src="gifts.js"'))
-  assert.ok(page.indexOf('src="gifts-price.js"') > 0)
+  assert.ok(page.indexOf('src="gifts-price.js?') < page.indexOf('src="gifts.js?'))
+  assert.ok(page.indexOf('src="gifts-price.js?') > 0)
   const options = [...page.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1])
   assert.deepEqual(options, ['new', 'low', 'high'])
   assert.match(page, /<label class="gift-sort" data-gift-sort-wrap hidden>/)
@@ -593,7 +646,7 @@ test('gifts page: local URLs are relative and exist, external ones are https and
     ...tags('link').map((t) => attr(t, 'href')),
     ...tags('script').map((t) => attr(t, 'src')),
   ].filter(Boolean)
-  assert.ok(urls.includes('gifts.js') && urls.includes('styles.css') && urls.includes('./'))
+  assert.ok(urls.includes('styles.css') && urls.includes('./'))
   for (const u of urls) {
     if (/^[a-z]+:/.test(u)) {
       assert.match(u, /^https:\/\//, u)

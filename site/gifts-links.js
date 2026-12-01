@@ -18,15 +18,19 @@
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim()
       if (!line) continue
-      var m = line.match(/^(.*?)(https:\/\/\S+)$/)
+      var m = line.match(/^(.*?)(https:\/\/\S+)$/i)
       if (!m) {
         return {
           error: 'Each link line must end with an address starting with https:// ("' + line + '")',
         }
       }
       // "Example pair: https://…" and "Example pair - https://…" read naturally.
-      var label = m[1].replace(/[\s:|–-]+$/, '').trim()
-      links.push({ label: label, url: m[2] })
+      var label = m[1].replace(/[\s:|(–-]+$/, '').trim()
+      // Punctuation that belongs to the sentence, not the address: "…/x." or
+      // "(https://…/x)". A closing bracket stays if the address opened one.
+      var url = m[2].replace(/[.,;]+$/, '')
+      if (url.indexOf('(') === -1) url = url.replace(/[).,;]+$/, '')
+      links.push({ label: label, url: url })
     }
     return { links: links }
   }

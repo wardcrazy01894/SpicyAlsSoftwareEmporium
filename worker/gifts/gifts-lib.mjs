@@ -114,6 +114,9 @@ export function cleanItem(body, { partial = false } = {}) {
   }
   const error = text('title', MAX_TITLE, true) ?? text('details', MAX_DETAILS, false)
   if (error) return { error }
+  // The field links replaced. A page old enough to send it must hear that its
+  // link was not saved, not be told all is well.
+  if (body.url !== undefined) return { error: 'this page is out of date: reload it and try again' }
   // The whole list is replaced at once. Only real https links are ever stored,
   // so the page can use them as hrefs.
   if (body.links !== undefined) {

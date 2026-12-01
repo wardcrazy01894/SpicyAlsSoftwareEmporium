@@ -15,6 +15,12 @@
   var sortSelect = section.querySelector('[data-gift-sort]')
   var GiftPrice = window.GiftPrice // gifts-price.js
   var GiftLinks = window.GiftLinks // gifts-links.js
+  // A browser holding an older copy of the page can pair it with this newer
+  // script. Say so rather than fail halfway through drawing the list.
+  if (!GiftPrice || !GiftLinks || !sortSelect) {
+    status.textContent = 'This page has been updated. Reload it to see the list.'
+    return
+  }
 
   var admin = document.querySelector('[data-gift-admin]')
   var form = admin.querySelector('[data-gift-form]')

@@ -215,7 +215,11 @@ Redeploy (step 4) after any change under `worker/gifts/`. A schema change goes
 in `worker/gifts/schema.sql` (for a fresh database) **and** in a new
 `worker/gifts/migrate-NNN-*.sql` for the live one, run once and before the
 deploy: `npm run gifts:migrate -- --file worker/gifts/migrate-NNN-*.sql`.
-Migrations so far: `migrate-001-price.sql` (price range),
+A migration is not re-runnable and has no undo script: if one goes wrong,
+`wrangler d1 time-travel restore` puts the database back to a moment before it
+(D1 keeps 30 days). Between a migration that removes a column and the deploy
+that follows it, the old worker's owner actions can fail, so run the two back
+to back. Migrations so far: `migrate-001-price.sql` (price range),
 `migrate-002-links.sql` (a list of named links instead of one `url`).
 
 **Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) and

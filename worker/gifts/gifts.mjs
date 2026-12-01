@@ -45,7 +45,8 @@ import {
   tokenValid,
 } from './gifts-lib.mjs'
 
-const MAX_BODY_BYTES = 5_000
+// Room for five links at their longest, in any script.
+const MAX_BODY_BYTES = 10_000
 
 function json(obj, status, headers) {
   return new Response(JSON.stringify(obj), {
