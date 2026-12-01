@@ -13,7 +13,8 @@
  *
  * Items live in D1 (schema.sql). "Bought" sets bought_at and keeps the row; the
  * public list simply leaves those out. A claim sets claimed_at and changes
- * nothing else: the item stays listed, and the page warns whoever opens it.
+ * nothing else: the item stays listed, and the page marks it as taken. A claim
+ * lapses after three weeks (CLAIM_SECONDS): it then reads as unclaimed.
  * PATCH { claimed: false } is the owner clearing one.
  *
  * SECURITY: reading is public, and every write needs an admin session except
@@ -47,6 +48,7 @@
 import { originAllowed } from '../bug-report-lib.mjs'
 import {
   bearer,
+  claimCutoff,
   claimKeyHash,
   cleanItem,
   cors,
@@ -113,9 +115,9 @@ async function claim(request, env, headers, route, id) {
   if (route === 'claim') {
     const undo = newClaimKey()
     const row = await env.DB.prepare(
-      'UPDATE items SET claimed_at = ?, claim_key = ? WHERE id = ? AND bought_at IS NULL AND claimed_at IS NULL RETURNING *',
+      'UPDATE items SET claimed_at = ?, claim_key = ? WHERE id = ? AND bought_at IS NULL AND (claimed_at IS NULL OR claimed_at <= ?) RETURNING *',
     )
-      .bind(new Date().toISOString(), await claimKeyHash(undo), id)
+      .bind(new Date().toISOString(), await claimKeyHash(undo), id, claimCutoff())
       .first()
     if (row) return json({ ok: true, item: publicItem(row), undo }, 200, headers)
     // A bought item answers like a missing one: it is not on the public list.
@@ -191,7 +193,7 @@ export default {
           ? 'SELECT * FROM items ORDER BY id DESC'
           : 'SELECT * FROM items WHERE bought_at IS NULL ORDER BY id DESC'
         const { results } = await env.DB.prepare(sql).all()
-        return json({ admin, items: results.map(publicItem) }, 200, headers)
+        return json({ admin, items: results.map((row) => publicItem(row)) }, 200, headers)
       }
 
       if (route === 'remove') {

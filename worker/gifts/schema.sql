@@ -2,7 +2,7 @@
 --   npm run gifts:schema
 -- A bought item keeps its row; bought_at is what hides it from the public list.
 -- claimed_at is a visitor's "I bought this": the item stays on the list, and the
--- page warns whoever opens it. claim_key is the hash of the key that undoes it.
+-- page marks it as taken, for three weeks. claim_key is the hash of the key that undoes it.
 -- Only the owner sets bought_at.
 -- links is a JSON list of { label, url }, written only by the worker.
 -- The price is a range in whole dollars: both NULL for "no price", both equal

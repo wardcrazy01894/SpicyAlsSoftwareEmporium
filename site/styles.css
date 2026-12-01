@@ -684,10 +684,30 @@ section[id] {
   gap: 10px;
   width: 100%;
   padding: 12px 14px;
-  border-left: 4px solid var(--chili);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--chili) 12%, var(--surface));
+  background: var(--chili);
+  color: #fff;
   font-weight: 600;
+}
+.gift-claimed-head {
+  font: 800 1.25rem var(--font-display);
+}
+.gift-is-claimed {
+  outline: 2.5px solid var(--chili);
+}
+.gift-is-claimed .gift-title {
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+.gift-taken {
+  flex: none;
+  padding: 3px 10px 4px;
+  border-radius: 999px;
+  background: var(--chili);
+  color: #fff;
+  font: 700 0.86rem var(--font-body);
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 .gift-claim {
   display: flex;

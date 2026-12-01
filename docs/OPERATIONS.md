@@ -160,12 +160,14 @@ apart from one flag any visitor can set: "I bought this".
   unpriced items go last in the price orders.
 - **"I bought this":** an opened item offers the button to everyone. It asks
   first, then sets `claimed_at` and nothing else: the item **stays on the
-  list** and looks the same until someone opens it, when a notice says it has
-  already been bought. The browser that claimed it keeps an undo key in
+  list**, now with an _Already bought_ badge on its row, a struck-through
+  title and a red banner inside saying someone has already bought it. A claim
+  **lapses after three weeks** (`CLAIM_SECONDS` in `gifts-lib.mjs`): the item
+  then reads as unclaimed again and can be claimed afresh. The browser that claimed it keeps an undo key in
   `localStorage` and shows _Undo_ instead; nobody else can take the claim
   back. A claim never takes an item off the list: only the owner's _Mark as
-  bought_ does that. Signed in, the owner sees the same notice on opening the
-  item (so opening items spoils the surprise) plus _Clear "already bought"_
+  bought_ does that. The owner sees the same badge (so looking at the list
+  spoils the surprise) and, signed in, gets _Clear "already bought"_
   for a claim made by mistake or mischief. Putting a bought item back on the
   list clears its claim too.
 - **Links** are typed one per line in the owner's form. A name in front of the

@@ -10,7 +10,13 @@ import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { STAMPED, stamp } from '../scripts/stamp-assets.mjs'
 import handler from '../worker/gifts/gifts.mjs'
-import { cleanItem, issueToken, SESSION_SECONDS, tokenValid } from '../worker/gifts/gifts-lib.mjs'
+import {
+  CLAIM_SECONDS,
+  cleanItem,
+  issueToken,
+  SESSION_SECONDS,
+  tokenValid,
+} from '../worker/gifts/gifts-lib.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'https://emporium.example'
@@ -431,6 +437,34 @@ test('worker: anyone can flag an item as bought; it stays listed and only its ma
   assert.equal(back.data.item.claimed, false)
 })
 
+test('worker: a claim lapses after three weeks, and the item can be claimed afresh', async () => {
+  const token = await signIn()
+  await call('POST', '/items', { token, body: { title: 'Tennis balls' } })
+  const first = await call('POST', '/items/1/claim')
+  const age = (days) =>
+    env.DB.raw
+      .prepare('UPDATE items SET claimed_at = ? WHERE id = 1')
+      .run(new Date(Date.now() - days * 86_400_000).toISOString())
+  const claimed = async (opts) => (await call('GET', '/items', opts)).data.items[0].claimed
+
+  age(20.9)
+  assert.equal(await claimed(), true, 'still standing just inside three weeks')
+  assert.equal((await call('POST', '/items/1/claim')).status, 409)
+
+  age(21.1)
+  // Lapsed for visitors and the owner alike, with the item still on the list.
+  assert.equal(await claimed(), false)
+  assert.equal(await claimed({ token }), false)
+  const again = await call('POST', '/items/1/claim')
+  assert.equal(again.status, 200)
+  assert.equal(again.data.item.claimed, true)
+  // The new claim is the new buyer's: the lapsed one's key no longer undoes it.
+  const stale = await call('DELETE', '/items/1/claim', { body: { undo: first.data.undo } })
+  assert.equal(stale.status, 403)
+  assert.equal(await claimed(), true)
+  assert.equal(CLAIM_SECONDS, 21 * 24 * 60 * 60)
+})
+
 test('worker: claims are rate limited per IP, fail closed, and reject foreign origins and bad sessions', async () => {
   const token = await signIn()
   await call('POST', '/items', { token, body: { title: 'Tennis balls' } })
@@ -465,9 +499,16 @@ test('worker: claims are rate limited per IP, fail closed, and reject foreign or
 test('gifts page: "I bought this" asks first, warns whoever opens a claimed item, and keeps its undo key', () => {
   assert.match(js, /button\('🤫 I bought this', function \(\) \{\s*claim\(item\)/)
   assert.match(js, /window\.confirm\(\s*'Mark "'/)
-  assert.match(js, /someone has already bought this one/)
-  // The warning is drawn for a claimed item on the list, never a summary badge:
-  // the list itself looks the same, so the surprise holds at a glance.
+  assert.match(js, /Someone has already bought this one/)
+  // Nobody should miss it: a badge on the row itself, before the item is
+  // opened, and a banner at the top once it is.
+  assert.match(
+    js,
+    /if \(item\.claimed && !item\.bought\) \{\s*li\.className = 'gift gift-is-claimed'\s*summary\.appendChild\(el\('span', 'gift-taken', '🎁 Already bought'\)\)/,
+  )
+  assert.match(js, /el\('strong', 'gift-claimed-head', mine \? [^:]+ : '🛑 Already bought'\)/)
+  for (const cls of ['gift-taken', 'gift-claimed', 'gift-is-claimed'])
+    assert.match(read('site', 'styles.css'), new RegExp(`^\\.${cls} \\{`, 'm'), cls)
   assert.match(
     js,
     /if \(item\.claimed && !item\.bought\) \{\s*var note = el\('div', 'gift-claimed'\)/,

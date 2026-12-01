@@ -74,8 +74,8 @@ Two things have a backend, each a Cloudflare Worker deployed by hand:
   Items can carry a price or a price range and be sorted by it.
   Anyone can read it; only Al, signed in with a password, can add items, edit
   them, or mark them bought (which hides them but keeps the record). A visitor
-  can flag an item "I bought this": it stays on the list, and whoever opens it
-  next is told it's taken.
+  can flag an item "I bought this": it stays on the list, clearly marked
+  "Already bought" for three weeks.
   [`docs/OPERATIONS.md`](docs/OPERATIONS.md#gift-registry).
 
 ## 🚀 Run it

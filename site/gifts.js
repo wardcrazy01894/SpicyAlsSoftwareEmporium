@@ -121,6 +121,11 @@
     var details = el('details')
     var summary = el('summary')
     summary.appendChild(el('span', 'gift-title', item.title))
+    // Said on the list itself, before anyone opens the item or follows a link.
+    if (item.claimed && !item.bought) {
+      li.className = 'gift gift-is-claimed'
+      summary.appendChild(el('span', 'gift-taken', '🎁 Already bought'))
+    }
     var price = GiftPrice.text(item)
     if (price) summary.appendChild(el('span', 'gift-price', price))
     details.appendChild(summary)
@@ -131,12 +136,15 @@
       var note = el('div', 'gift-claimed')
       note.setAttribute('role', 'note')
       note.appendChild(
+        el('strong', 'gift-claimed-head', mine ? '🤫 You bought this one' : '🛑 Already bought'),
+      )
+      note.appendChild(
         el(
           'p',
           '',
           mine
-            ? '🤫 You marked this one as bought. Everyone else who opens it is told it’s taken.'
-            : '🎁 Heads up: someone has already bought this one. Pick something else so Al doesn’t end up with two.',
+            ? 'You marked it as bought, and everyone else is told it’s taken.'
+            : 'Someone has already bought this one. Please pick something else, so Al doesn’t end up with two.',
         ),
       )
       if (mine) {
@@ -177,7 +185,7 @@
         el(
           'p',
           'bug-note',
-          'It stays on the list, so the surprise holds. Anyone who opens it is told it’s taken.',
+          'It stays on the list, marked “Already bought”, so nobody else gets the same thing.',
         ),
       )
       more.appendChild(offer)
@@ -331,7 +339,7 @@
       !window.confirm(
         'Mark "' +
           item.title +
-          '" as bought? It stays on the list so the surprise holds, but anyone who opens it is told it\'s taken.',
+          '" as bought? It stays on the list, marked "Already bought" for everyone else.',
       )
     )
       return
