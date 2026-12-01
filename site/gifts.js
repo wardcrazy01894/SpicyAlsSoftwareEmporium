@@ -14,6 +14,7 @@
   var sortWrap = section.querySelector('[data-gift-sort-wrap]')
   var sortSelect = section.querySelector('[data-gift-sort]')
   var GiftPrice = window.GiftPrice // gifts-price.js
+  var GiftLinks = window.GiftLinks // gifts-links.js
 
   var admin = document.querySelector('[data-gift-admin]')
   var form = admin.querySelector('[data-gift-form]')
@@ -103,13 +104,18 @@
         ? el('p', 'gift-details', item.details)
         : el('p', 'gift-none', 'No extra notes on this one. Any kind will do.'),
     )
-    // The worker only stores https links; check again before making one live.
-    if (item.url && item.url.indexOf('https://') === 0) {
-      var link = el('a', 'key', 'See it ↗')
-      link.href = item.url
-      link.target = '_blank'
-      link.rel = 'noopener'
-      more.appendChild(link)
+    // The worker only stores https links; GiftLinks.safe checks again.
+    var links = GiftLinks.safe(item.links)
+    if (links.length) {
+      var linkRow = el('div', 'gift-links')
+      links.forEach(function (l) {
+        var link = el('a', 'key', GiftLinks.label(l) + ' ↗')
+        link.href = l.url
+        link.target = '_blank'
+        link.rel = 'noopener'
+        linkRow.appendChild(link)
+      })
+      more.appendChild(linkRow)
     }
     if (token) {
       var tools = el('div', 'gift-tools')
@@ -251,7 +257,7 @@
     editing = item
     form.elements.title.value = item.title
     form.elements.details.value = item.details
-    form.elements.url.value = item.url
+    form.elements.links.value = GiftLinks.format(GiftLinks.safe(item.links))
     var boxes = GiftPrice.boxes(item)
     form.elements.priceMin.value = boxes.min
     form.elements.priceMax.value = boxes.max
@@ -274,10 +280,17 @@
   sortSelect.addEventListener('change', paint)
   form.addEventListener('submit', function (e) {
     e.preventDefault()
+    var typed = GiftLinks.parse(form.elements.links.value)
+    if (typed.error) {
+      formError.textContent = typed.error + '.'
+      formError.hidden = false
+      form.elements.links.focus()
+      return
+    }
     var fields = {
       title: form.elements.title.value.trim(),
       details: form.elements.details.value.trim(),
-      url: form.elements.url.value.trim(),
+      links: typed.links,
       priceMin: GiftPrice.parse(form.elements.priceMin.value),
       priceMax: GiftPrice.parse(form.elements.priceMax.value),
     }

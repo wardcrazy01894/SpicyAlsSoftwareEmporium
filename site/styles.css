@@ -666,6 +666,15 @@ section[id] {
 .gift-status {
   color: var(--ink-soft);
 }
+.gift-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gift-links .key {
+  white-space: normal;
+  text-align: center;
+}
 .gift-tools {
   display: flex;
   flex-wrap: wrap;

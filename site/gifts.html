@@ -124,15 +124,20 @@
               maxlength="1000"
               placeholder="Wilson US Open Extra Duty"
             ></textarea>
-            <label for="gift-url">A link to it (optional)</label>
-            <input
-              id="gift-url"
-              name="url"
-              type="url"
-              maxlength="500"
+            <label for="gift-links">Links (optional)</label>
+            <textarea
+              id="gift-links"
+              name="links"
+              rows="3"
+              maxlength="2500"
               autocomplete="off"
-              placeholder="https://"
-            />
+              aria-describedby="gift-links-note"
+              placeholder="Example pair https://shop.example/sneakers"
+            ></textarea>
+            <p class="bug-note" id="gift-links-note">
+              One link per line, up to five. Put a name in front of a link and its button says that
+              instead of “See it”.
+            </p>
             <div class="gift-price-row">
               <div>
                 <label for="gift-price-min">Price from ($)</label>
@@ -218,6 +223,7 @@
 
     <script src="app.js" defer></script>
     <script src="gifts-price.js" defer></script>
+    <script src="gifts-links.js" defer></script>
     <script src="gifts.js" defer></script>
   </body>
 </html>
