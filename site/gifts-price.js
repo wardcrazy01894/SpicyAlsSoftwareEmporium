@@ -39,5 +39,31 @@
       })
   }
 
-  root.GiftPrice = { text: text, sort: sort }
+  // Sorting is only worth offering when there is a choice to make: at least
+  // two items, and at least one price to sort by.
+  function sortable(items) {
+    return (
+      items.length > 1 &&
+      items.some(function (item) {
+        return item.priceMin != null
+      })
+    )
+  }
+
+  // What a price box holds, as the worker wants it: null for an empty box,
+  // otherwise a number (the worker rejects anything but whole dollars).
+  function parse(value) {
+    var v = String(value == null ? '' : value).trim()
+    return v === '' ? null : Number(v)
+  }
+
+  // The two boxes of the edit form for an item. A single price goes back the
+  // way it was typed: in the first box only.
+  function boxes(item) {
+    var min = item.priceMin == null ? '' : String(item.priceMin)
+    var max = item.priceMax == null || item.priceMax === item.priceMin ? '' : String(item.priceMax)
+    return { min: min, max: max }
+  }
+
+  root.GiftPrice = { text: text, sort: sort, sortable: sortable, parse: parse, boxes: boxes }
 })(typeof globalThis !== 'undefined' ? globalThis : window)

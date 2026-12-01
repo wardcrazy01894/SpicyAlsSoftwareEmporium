@@ -211,7 +211,7 @@ Redeploy (step 4) after any change under `worker/gifts/`. A schema change goes
 in `worker/gifts/schema.sql` (for a fresh database) **and** in a new
 `worker/gifts/migrate-NNN-*.sql` for the live one, run once and before the
 deploy: `npm run gifts:migrate -- --file worker/gifts/migrate-NNN-*.sql`.
-Applied so far: `migrate-001-price.sql` (2026-11-30).
+Migrations so far: `migrate-001-price.sql` (price range).
 
 **Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) and
 `SESSION_SECRET=...` (32+ characters) in

@@ -591,12 +591,18 @@ section[id] {
   cursor: pointer;
   list-style: none;
 }
+/* On a narrow phone a long title keeps its room and the price drops to its
+   own line rather than squeezing the title to a few letters. */
+.gift summary {
+  flex-wrap: wrap;
+}
 .gift-title {
-  flex: 1;
+  flex: 1 1 9ch;
   min-width: 0;
 }
 .gift-price {
   flex: none;
+  margin-left: auto;
   padding: 3px 10px 4px;
   border-radius: 999px;
   background: var(--surface-2);

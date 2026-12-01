@@ -138,6 +138,7 @@
                 <label for="gift-price-min">Price from ($)</label>
                 <input
                   id="gift-price-min"
+                  aria-describedby="gift-price-note"
                   name="priceMin"
                   type="number"
                   min="0"
@@ -148,9 +149,10 @@
                 />
               </div>
               <div>
-                <label for="gift-price-max">up to ($)</label>
+                <label for="gift-price-max">Price up to ($)</label>
                 <input
                   id="gift-price-max"
+                  aria-describedby="gift-price-note"
                   name="priceMax"
                   type="number"
                   min="0"
@@ -161,7 +163,7 @@
                 />
               </div>
             </div>
-            <p class="bug-note">
+            <p class="bug-note" id="gift-price-note">
               Optional. Fill in both for a range, or just one for a single price.
             </p>
             <p class="bug-error" role="alert" data-gift-form-error hidden></p>

@@ -157,11 +157,7 @@
     var bought = items.filter(function (i) {
       return i.bought
     })
-    // Sorting is only worth offering once there are prices to sort by.
-    var priced = wanted.some(function (i) {
-      return i.priceMin != null
-    })
-    sortWrap.hidden = !(priced && wanted.length > 1)
+    sortWrap.hidden = !GiftPrice.sortable(wanted)
     var mode = sortWrap.hidden ? 'new' : sortSelect.value
     fill(list, GiftPrice.sort(wanted, mode))
     status.hidden = wanted.length > 0
@@ -256,10 +252,9 @@
     form.elements.title.value = item.title
     form.elements.details.value = item.details
     form.elements.url.value = item.url
-    form.elements.priceMin.value = item.priceMin == null ? '' : item.priceMin
-    // A single price is shown back the way it was typed: one box.
-    form.elements.priceMax.value =
-      item.priceMax == null || item.priceMax === item.priceMin ? '' : item.priceMax
+    var boxes = GiftPrice.boxes(item)
+    form.elements.priceMin.value = boxes.min
+    form.elements.priceMax.value = boxes.max
     formTitle.textContent = 'Edit “' + item.title + '”'
     saveButton.textContent = 'Save changes'
     cancelButton.hidden = false
@@ -276,12 +271,6 @@
     formError.hidden = true
   }
   cancelButton.addEventListener('click', stopEdit)
-  // An empty box is "no price"; the worker rejects anything that is not a
-  // whole number.
-  function dollars(input) {
-    var v = input.value.trim()
-    return v === '' ? null : Number(v)
-  }
   sortSelect.addEventListener('change', paint)
   form.addEventListener('submit', function (e) {
     e.preventDefault()
@@ -289,8 +278,8 @@
       title: form.elements.title.value.trim(),
       details: form.elements.details.value.trim(),
       url: form.elements.url.value.trim(),
-      priceMin: dollars(form.elements.priceMin),
-      priceMax: dollars(form.elements.priceMax),
+      priceMin: GiftPrice.parse(form.elements.priceMin.value),
+      priceMax: GiftPrice.parse(form.elements.priceMax.value),
     }
     if (!fields.title) {
       form.elements.title.value = ''

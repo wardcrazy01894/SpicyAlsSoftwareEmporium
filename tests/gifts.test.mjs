@@ -411,6 +411,27 @@ test('gifts-price.js: shows a price or a range, and sorts by the right end of it
   // High to low goes by the top of each range, so the wide one leads.
   assert.deepEqual(order('high'), ['wide', 'mid', 'cheap', 'cheap-twin', 'none-1', 'none-2'])
   assert.equal(items[0].title, 'none-1', 'the original array is not reordered')
+
+  // The sort menu is offered only when there is something to choose between.
+  const { sortable, parse, boxes } = ctx.GiftPrice
+  assert.equal(sortable([]), false)
+  assert.equal(sortable([item('a', 5)]), false, 'one item')
+  assert.equal(sortable([item('a'), item('b')]), false, 'no prices')
+  assert.equal(sortable([item('a'), item('b', 0)]), true, 'a $0 price still counts')
+
+  // The form: an empty box is no price, and an item round-trips through it.
+  assert.equal(parse(''), null)
+  assert.equal(parse('  '), null)
+  assert.equal(parse('40'), 40)
+  assert.equal(parse('0'), 0)
+  const roundTrip = (it) => {
+    const b = boxes(it)
+    return [b.min, b.max, parse(b.min), parse(b.max)]
+  }
+  assert.deepEqual(roundTrip(item('a')), ['', '', null, null])
+  assert.deepEqual(roundTrip(item('a', 25)), ['25', '', 25, null], 'a single price: one box')
+  assert.deepEqual(roundTrip(item('a', 0)), ['0', '', 0, null])
+  assert.deepEqual(roundTrip(item('a', 40, 120)), ['40', '120', 40, 120])
 })
 
 test('gifts page: loads the price helpers before gifts.js, and offers the three sort orders', () => {
@@ -420,6 +441,13 @@ test('gifts page: loads the price helpers before gifts.js, and offers the three 
   assert.deepEqual(options, ['new', 'low', 'high'])
   assert.match(page, /<label class="gift-sort" data-gift-sort-wrap hidden>/)
   assert.match(js, /fill\(list, GiftPrice\.sort\(wanted, mode\)\)/)
+  assert.match(js, /fill\(boughtList, GiftPrice\.sort\(bought, mode\)\)/)
+  // Both price boxes say "price" and point at the note that explains them.
+  for (const id of ['gift-price-min', 'gift-price-max']) {
+    assert.match(page, new RegExp(`<label for="${id}">Price `))
+    assert.match(page, new RegExp(`id="${id}"[^>]*aria-describedby="gift-price-note"`))
+  }
+  assert.match(page, /<p class="bug-note" id="gift-price-note">/)
 })
 
 test('seed.sql: starts an empty registry with the two examples, and never runs twice', async () => {
