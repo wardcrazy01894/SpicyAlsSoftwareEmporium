@@ -154,9 +154,9 @@ live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
 - **What visitors see:** each unbought item as a title with its price, if it
   has one; tapping it opens the details and up to five links, each a button with its
   own name. Once any item
-  has a price, a _Sort by_ menu offers newest first, price low to high (by the
-  bottom of each range) and price high to low (by the top); unpriced items go
-  last.
+  has a price, a _Sort by_ menu offers price low to high (the default, by the
+  bottom of each range), price high to low (by the top) and newest first;
+  unpriced items go last in the price orders.
 - **Links** are typed one per line in the owner's form. A name in front of the
   address (`Example pair https://…`) becomes the button's text; without one it
   says "See it".

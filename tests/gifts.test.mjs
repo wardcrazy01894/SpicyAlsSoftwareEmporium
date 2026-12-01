@@ -597,7 +597,8 @@ test('gifts page: loads the price helpers before gifts.js, and offers the three 
   assert.ok(page.indexOf('src="gifts-price.js?') < page.indexOf('src="gifts.js?'))
   assert.ok(page.indexOf('src="gifts-price.js?') > 0)
   const options = [...page.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1])
-  assert.deepEqual(options, ['new', 'low', 'high'])
+  // The first option is what a visitor gets: cheapest first.
+  assert.deepEqual(options, ['low', 'high', 'new'])
   assert.match(page, /<label class="gift-sort" data-gift-sort-wrap hidden>/)
   assert.match(js, /fill\(list, GiftPrice\.sort\(wanted, mode\)\)/)
   assert.match(js, /fill\(boughtList, GiftPrice\.sort\(bought, mode\)\)/)
