@@ -142,7 +142,7 @@
           '',
           mine
             ? 'You marked it as bought, and everyone else is told it’s taken.'
-            : 'Someone has already bought this one. Please pick something else, so Al doesn’t end up with two.',
+            : 'Someone has already bought this one. Please pick something else, so Spicy doesn’t end up with two.',
         ),
       )
       if (mine) {
