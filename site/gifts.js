@@ -1,0 +1,349 @@
+// The gift registry page (gifts.html). The list lives in the emporium-gifts
+// worker, so unlike the home page this one needs JavaScript to show anything
+// beyond its heading. Everything from the worker is written with textContent,
+// never as HTML.
+;(function () {
+  'use strict'
+
+  var section = document.querySelector('[data-gifts]')
+  if (!section) return
+  var endpoint = section.getAttribute('data-gifts-endpoint')
+  var list = section.querySelector('[data-gift-list]')
+  var status = section.querySelector('[data-gift-status]')
+  var count = section.querySelector('[data-gift-count]')
+
+  var admin = document.querySelector('[data-gift-admin]')
+  var form = admin.querySelector('[data-gift-form]')
+  var formTitle = admin.querySelector('[data-gift-form-title]')
+  var formError = admin.querySelector('[data-gift-form-error]')
+  var saveButton = admin.querySelector('[data-gift-save]')
+  var cancelButton = admin.querySelector('[data-gift-cancel]')
+  var boughtList = admin.querySelector('[data-gift-bought]')
+  var boughtEmpty = admin.querySelector('[data-gift-bought-empty]')
+
+  var loginOpen = document.querySelector('[data-gift-login-open]')
+  var loginDialog = document.querySelector('[data-gift-login]')
+  var loginForm = loginDialog.querySelector('[data-gift-login-form]')
+  var loginError = loginDialog.querySelector('[data-gift-login-error]')
+  var loginSend = loginDialog.querySelector('[data-gift-login-send]')
+
+  var TOKEN_KEY = 'emporium:gifts:token'
+  var token = null
+  try {
+    token = localStorage.getItem(TOKEN_KEY)
+  } catch (e) {
+    /* private mode: sign in again each visit */
+  }
+  var items = []
+  var editing = null // the item loaded into the form, or null when adding
+  var busy = false
+
+  function setToken(value) {
+    token = value
+    try {
+      if (value) localStorage.setItem(TOKEN_KEY, value)
+      else localStorage.removeItem(TOKEN_KEY)
+    } catch (e) {
+      /* the session then lasts until the tab closes */
+    }
+  }
+
+  // Resolves with the worker's JSON, or rejects with an Error carrying its
+  // message and HTTP status.
+  function api(method, path, body) {
+    var headers = {}
+    if (body) headers['Content-Type'] = 'application/json'
+    if (token) headers.Authorization = 'Bearer ' + token
+    return fetch(endpoint + path, {
+      method: method,
+      headers: headers,
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(function (r) {
+      return r
+        .json()
+        .catch(function () {
+          return {}
+        })
+        .then(function (data) {
+          if (r.ok) return data
+          var err = new Error((data && data.error) || 'HTTP ' + r.status)
+          err.status = r.status
+          throw err
+        })
+    })
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag)
+    if (className) node.className = className
+    if (text) node.textContent = text
+    return node
+  }
+  function button(label, onClick, className) {
+    var b = el('button', className || 'key', label)
+    b.type = 'button'
+    b.addEventListener('click', onClick)
+    return b
+  }
+
+  function row(item) {
+    var li = el('li', 'gift')
+    var details = el('details')
+    details.appendChild(el('summary', '', item.title))
+    var more = el('div', 'gift-more')
+    more.appendChild(
+      item.details
+        ? el('p', 'gift-details', item.details)
+        : el('p', 'gift-none', 'No extra notes on this one. Any kind will do.'),
+    )
+    // The worker only stores https links; check again before making one live.
+    if (item.url && item.url.indexOf('https://') === 0) {
+      var link = el('a', 'key', 'See it ↗')
+      link.href = item.url
+      link.target = '_blank'
+      link.rel = 'noopener'
+      more.appendChild(link)
+    }
+    if (token) {
+      var tools = el('div', 'gift-tools')
+      tools.appendChild(
+        item.bought
+          ? button('↩ Put back on the list', function () {
+              change(item, { bought: false })
+            })
+          : button(
+              '✓ Mark as bought',
+              function () {
+                change(item, { bought: true })
+              },
+              'key key-go',
+            ),
+      )
+      tools.appendChild(
+        button('Edit', function () {
+          startEdit(item)
+        }),
+      )
+      tools.appendChild(
+        button('Delete', function () {
+          remove(item)
+        }),
+      )
+      more.appendChild(tools)
+    }
+    details.appendChild(more)
+    li.appendChild(details)
+    return li
+  }
+
+  function fill(target, rows) {
+    target.textContent = ''
+    rows.forEach(function (item) {
+      target.appendChild(row(item))
+    })
+  }
+
+  function paint() {
+    var wanted = items.filter(function (i) {
+      return !i.bought
+    })
+    var bought = items.filter(function (i) {
+      return i.bought
+    })
+    fill(list, wanted)
+    status.hidden = wanted.length > 0
+    status.textContent = 'Nothing on the list right now. Al is suspiciously content.'
+    count.hidden = wanted.length === 0
+    count.textContent = wanted.length === 1 ? '1 idea' : wanted.length + ' ideas'
+
+    admin.hidden = !token
+    // The wrapper, so its "·" separator goes with the button.
+    if (loginOpen) loginOpen.parentNode.hidden = Boolean(token)
+    if (token) {
+      fill(boughtList, bought)
+      boughtEmpty.hidden = bought.length > 0
+    }
+  }
+
+  function load() {
+    return api('GET', '/items').then(
+      function (data) {
+        items = Array.isArray(data.items) ? data.items : []
+        paint()
+      },
+      function (err) {
+        // A saved session the worker no longer accepts: drop it and show the
+        // public list instead.
+        if (err.status === 401 && token) {
+          setToken(null)
+          return load()
+        }
+        // The owner's tools stay put while signed in, so a blip right after a
+        // save still leaves the form, its error and Sign out on screen.
+        list.textContent = ''
+        count.hidden = true
+        admin.hidden = !token
+        status.hidden = false
+        status.textContent = "Couldn't load the list. Try again in a moment."
+      },
+    )
+  }
+
+  // ---- owner actions ----
+  function fail(err) {
+    if (err.status === 401) {
+      // Signed out underneath us: back to the public view, and ask again.
+      setToken(null)
+      stopEdit()
+      load()
+      openLogin('Your session ended. Sign in again.')
+      return
+    }
+    formError.textContent = "That didn't save: " + err.message + '.'
+    formError.hidden = false
+    admin.scrollIntoView({ block: 'nearest' })
+  }
+  // One change at a time. While it is in flight every owner button is
+  // disabled, so a click is never silently dropped; `send` starts the request.
+  function setBusy(on) {
+    busy = on
+    saveButton.disabled = on
+    document.querySelectorAll('.gift-tools button').forEach(function (b) {
+      b.disabled = on
+    })
+  }
+  function run(send) {
+    if (busy) return
+    setBusy(true)
+    formError.hidden = true
+    var done = function () {
+      setBusy(false)
+    }
+    // Both arms, so nothing thrown along the way can leave the page stuck busy.
+    send().then(load, fail).then(done, done)
+  }
+  function change(item, fields) {
+    run(function () {
+      return api('PATCH', '/items/' + item.id, fields)
+    })
+  }
+  function remove(item) {
+    if (busy) return
+    if (!window.confirm('Delete "' + item.title + '" for good? Mark it bought to keep a record.'))
+      return
+    if (editing && editing.id === item.id) stopEdit()
+    run(function () {
+      return api('DELETE', '/items/' + item.id)
+    })
+  }
+  function startEdit(item) {
+    if (busy) return
+    editing = item
+    form.elements.title.value = item.title
+    form.elements.details.value = item.details
+    form.elements.url.value = item.url
+    formTitle.textContent = 'Edit “' + item.title + '”'
+    saveButton.textContent = 'Save changes'
+    cancelButton.hidden = false
+    formError.hidden = true
+    admin.scrollIntoView({ block: 'start' })
+    form.elements.title.focus()
+  }
+  function stopEdit() {
+    editing = null
+    form.reset()
+    formTitle.textContent = 'Add an item'
+    saveButton.textContent = 'Add to the list'
+    cancelButton.hidden = true
+    formError.hidden = true
+  }
+  cancelButton.addEventListener('click', stopEdit)
+  form.addEventListener('submit', function (e) {
+    e.preventDefault()
+    var fields = {
+      title: form.elements.title.value.trim(),
+      details: form.elements.details.value.trim(),
+      url: form.elements.url.value.trim(),
+    }
+    if (!fields.title) {
+      form.elements.title.value = ''
+      if (form.reportValidity) form.reportValidity()
+      return
+    }
+    var target = editing
+    run(function () {
+      return (
+        target ? api('PATCH', '/items/' + target.id, fields) : api('POST', '/items', fields)
+      ).then(stopEdit)
+    })
+  })
+  admin.querySelector('[data-gift-logout]').addEventListener('click', function () {
+    setToken(null)
+    stopEdit()
+    load()
+  })
+
+  // ---- owner sign-in ----
+  function openLogin(message) {
+    if (typeof loginDialog.showModal !== 'function') return
+    loginError.textContent = message || ''
+    loginError.hidden = !message
+    loginForm.reset()
+    if (!loginDialog.open) loginDialog.showModal()
+    loginForm.elements.password.focus()
+  }
+  if (loginOpen) {
+    loginOpen.addEventListener('click', function () {
+      openLogin()
+    })
+  }
+  loginDialog.querySelector('[data-gift-login-close]').addEventListener('click', function () {
+    loginDialog.close()
+  })
+  loginForm.addEventListener('submit', function (e) {
+    e.preventDefault()
+    if (loginSend.disabled) return
+    loginSend.disabled = true
+    loginError.hidden = true
+    api('POST', '/login', { password: loginForm.elements.password.value })
+      .then(
+        function (data) {
+          if (!data.token) throw new Error('no session returned')
+          setToken(data.token)
+          loginDialog.close()
+          loginForm.reset()
+          return load()
+        },
+        function (err) {
+          loginError.textContent =
+            err.status === 401
+              ? 'Wrong password.'
+              : err.status === 429
+                ? 'Too many tries. Wait a minute and try again.'
+                : "Couldn't sign in right now. Try again in a moment."
+          loginError.hidden = false
+          loginForm.elements.password.select()
+        },
+      )
+      .then(function () {
+        loginSend.disabled = false
+      })
+  })
+
+  // ---- Venmo ----
+  var venmo = document.querySelector('[data-venmo]')
+  var handle = venmo ? venmo.getAttribute('data-venmo') : ''
+  if (venmo && /^[A-Za-z0-9_-]{1,30}$/.test(handle)) {
+    var venmoLink = venmo.querySelector('[data-venmo-link]')
+    venmoLink.href = 'https://venmo.com/u/' + handle
+    venmoLink.textContent = '@' + handle + ' on Venmo'
+    venmo.hidden = false
+  }
+
+  if (!endpoint) {
+    status.textContent = 'The list is not set up yet. Check back soon.'
+    return
+  }
+  status.textContent = 'Loading the list…'
+  load()
+})()

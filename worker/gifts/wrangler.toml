@@ -1,0 +1,41 @@
+# Gift-registry Worker for Spicy Al's Software Emporium (`emporium-gifts`).
+# Serves the wish list on site/gifts.html and takes the admin's edits.
+# Runbook: docs/OPERATIONS.md §Gift registry. From the repo root:
+#   npm run gifts:db:create   # once: prints the database_id to paste below
+#   npm run gifts:schema      # once: creates the table
+#   npm run gifts:seed        # once, optional: two starter items to edit
+#   npm run gifts:secret      # once: type the admin password (12+ characters)
+#   npm run gifts:session-secret   # once: generates and stores the session key
+#   npm run gifts:deploy
+
+name = "emporium-gifts"
+main = "gifts.mjs"
+compatibility_date = "2025-11-01"
+
+[vars]
+# Comma-separated allowed browser origins (the worker rejects others). The
+# first one is the live site: scripts/set-domain.sh rewrites it on a cutover,
+# and a test fails if it disagrees with the page's canonical URL.
+ALLOWED_ORIGIN = "https://spicyalssoftwareemporium.com,http://localhost:8000"
+
+# The registry itself. The id is not a secret: it only names the database on
+# this Cloudflare account (`npm run gifts:db:create` prints one for a new account).
+[[d1_databases]]
+binding = "DB"
+database_name = "emporium-gifts"
+database_id = "1d056bca-a8a6-4779-b5a1-2e2228c10466"
+
+# Per-IP limit on password attempts — GA binding, needs NO account resource.
+# 5 tries / 60 s per IP. /login answers 503 without it. namespace_id is
+# account-wide: the games use 1xxx-4xxx, the bug worker 7001, so this is 7002.
+[[ratelimits]]
+name = "LOGIN_LIMITER"
+namespace_id = "7002"
+
+  [ratelimits.simple]
+  limit = 5
+  period = 60
+
+# --- Secrets -----------------------------------------------------------------
+# ADMIN_PASSWORD  REQUIRED (`npm run gifts:secret`): the admin password, 12+ characters
+# SESSION_SECRET  REQUIRED (`npm run gifts:session-secret`): random key that signs sessions

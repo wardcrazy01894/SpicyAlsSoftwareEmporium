@@ -1,0 +1,144 @@
+/**
+ * Pure helpers for the gift-registry Worker: CORS, the admin session token and
+ * item validation. Kept out of the entry module so that one exports only
+ * `default`.
+ */
+
+import { allowedOrigins } from '../bug-report-lib.mjs'
+
+export const MAX_TITLE = 80
+export const MAX_DETAILS = 1_000
+export const MAX_URL = 500
+export const MIN_PASSWORD = 12
+export const MIN_SESSION_SECRET = 32
+export const SESSION_SECONDS = 30 * 24 * 60 * 60
+
+export function cors(env, origin) {
+  const list = allowedOrigins(env)
+  const allow = list.includes('*') ? '*' : origin && list.includes(origin) ? origin : list[0] || '*'
+  return {
+    'Access-Control-Allow-Origin': allow,
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+  }
+}
+
+const enc = new TextEncoder()
+
+async function hmac(key, message) {
+  const k = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(key),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign('HMAC', k, enc.encode(message))
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Compares two strings without stopping at the first difference. */
+function sameString(a, b) {
+  let diff = a.length ^ b.length
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1))
+  return diff === 0
+}
+
+/** True only for a configured password of a sensible length AND a random
+ *  session-signing secret. */
+export function passwordConfigured(env) {
+  return (
+    typeof env.ADMIN_PASSWORD === 'string' &&
+    env.ADMIN_PASSWORD.length >= MIN_PASSWORD &&
+    typeof env.SESSION_SECRET === 'string' &&
+    env.SESSION_SECRET.length >= MIN_SESSION_SECRET
+  )
+}
+
+/** Sessions are signed with the random SESSION_SECRET, so a leaked token gives
+ *  nothing to guess the password against offline. The password is mixed in so
+ *  that changing it still signs every device out. */
+const sessionKey = (env) => `${env.SESSION_SECRET}\n${env.ADMIN_PASSWORD}`
+
+/** Both sides are hashed first, so the comparison leaks neither length nor
+ *  how many leading characters matched. */
+export async function passwordMatches(env, candidate) {
+  if (!passwordConfigured(env) || typeof candidate !== 'string' || !candidate) return false
+  const [want, got] = await Promise.all([
+    hmac(env.ADMIN_PASSWORD, 'login'),
+    hmac(candidate, 'login'),
+  ])
+  return sameString(want, got)
+}
+
+/** A session is "<expiry, epoch seconds>.<HMAC of it>". Nothing is stored
+ *  server-side, so a session cannot be revoked one at a time: changing the
+ *  password or SESSION_SECRET ends all of them. */
+export async function issueToken(env, nowMs = Date.now()) {
+  const expires = Math.floor(nowMs / 1000) + SESSION_SECONDS
+  return { token: `${expires}.${await hmac(sessionKey(env), `session:${expires}`)}`, expires }
+}
+
+export async function tokenValid(env, token, nowMs = Date.now()) {
+  if (!passwordConfigured(env) || typeof token !== 'string') return false
+  const m = token.match(/^(\d{1,12})\.([0-9a-f]{64})$/)
+  if (!m || Number(m[1]) * 1000 <= nowMs) return false
+  return sameString(await hmac(sessionKey(env), `session:${m[1]}`), m[2])
+}
+
+export function bearer(request) {
+  return (request.headers.get('Authorization') || '').match(/^Bearer (.+)$/)?.[1] ?? null
+}
+
+/**
+ * Validate an item from a request body. With `partial`, only the fields that
+ * are present are checked and returned (a PATCH), and `bought` is accepted.
+ * Returns { value } or { error }.
+ */
+export function cleanItem(body, { partial = false } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid item' }
+  const value = {}
+  const text = (key, max, required) => {
+    if (body[key] === undefined) return partial || !required ? null : `${key} is required`
+    if (typeof body[key] !== 'string') return `${key} must be text`
+    const v = body[key].replace(/\r/g, '').trim()
+    if (required && !v) return `${key} is required`
+    if (v.length > max) return `${key} is too long (max ${max})`
+    value[key] = v
+    return null
+  }
+  const error =
+    text('title', MAX_TITLE, true) ?? text('details', MAX_DETAILS, false) ?? text('url', MAX_URL)
+  if (error) return { error }
+  if (value.url) {
+    // Only a real https link is ever stored, so the page can use it as an href.
+    let parsed
+    try {
+      parsed = new URL(value.url)
+    } catch {
+      return { error: 'url is not a valid link' }
+    }
+    if (parsed.protocol !== 'https:') return { error: 'url must start with https://' }
+    value.url = parsed.href
+    if (value.url.length > MAX_URL) return { error: `url is too long (max ${MAX_URL})` }
+  }
+  if (partial && body.bought !== undefined) {
+    if (typeof body.bought !== 'boolean') return { error: 'bought must be true or false' }
+    value.bought = body.bought
+  }
+  if (partial && !Object.keys(value).length) return { error: 'nothing to change' }
+  return { value }
+}
+
+/** A database row as the page sees it. */
+export function publicItem(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    details: row.details,
+    url: row.url,
+    bought: row.bought_at != null,
+  }
+}

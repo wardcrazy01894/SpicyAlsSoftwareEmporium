@@ -20,10 +20,14 @@ deploys, the custom-domain cutover and repo settings.
   under any base path or domain (a test enforces it).
 - **The absolute site URL lives in three tags** in `site/index.html`. Change
   them only as part of the cutover in `docs/OPERATIONS.md` §Custom domain.
-- **No build step and no runtime dependencies.** The page must be complete
-  without JavaScript; `app.js` only enhances.
-- **The bug-report worker (`worker/`) deploys by hand**, never on merge: after
-  changing it, `npm run bug:deploy` (`docs/OPERATIONS.md` §Bug reports).
+- **No build step and no runtime dependencies.** The home page must be complete
+  without JavaScript; `app.js` only enhances. The one exception is the gift
+  list on `gifts.html`, which is live data and says so when JavaScript is off.
+- **The workers deploy by hand**, never on merge. After changing `worker/`
+  (bug reports): `npm run bug:deploy`. After changing `worker/gifts/` (gift
+  registry): `npm run gifts:deploy` (`docs/OPERATIONS.md`).
+- **Gift-registry writes always need the admin session**, and anything from the
+  database reaches the page as text, never HTML (tests pin both).
 - The footer's last line is **"A Spicy Al Software Solution"** (test-pinned).
 - A behavior change comes with a test in `tests/` that fails without it, and
   with its docs updated in the same PR.
@@ -34,7 +38,7 @@ deploys, the custom-domain cutover and repo settings.
 ```bash
 npm install            # first time (prettier + html-validate)
 npm run dev            # serve site/ at http://localhost:8000
-npm run lint           # html-validate
+npm run lint           # html-validate (index.html + gifts.html)
 npm run format         # prettier --write (format:check in CI)
 npm test               # node --test
 ```
