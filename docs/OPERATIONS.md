@@ -170,10 +170,15 @@ live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
   username without the `@`. While it is empty the Venmo block stays hidden.
 - **Without JavaScript** the page says the list needs it. This is the one page
   where that is unavoidable: the list is live data.
-- **Hardening:** every write needs the session; sessions are signed with the
-  password, so changing it (`npm run gifts:secret`) signs every device out.
+- **Hardening:** every write needs the session. Sessions are signed with a
+  random `SESSION_SECRET` mixed with the password, so a leaked token cannot be
+  used to guess the password. **Sign out only forgets the session on that
+  device**: the token itself stays valid until its 30 days are up. To end every
+  session at once, change the password (`npm run gifts:secret`) or the key
+  (`npm run gifts:session-secret`).
   `/login` allows 5 tries per IP per 60 s and fails closed (503) without its
-  rate-limit binding or with a password under 12 characters. That limit is per
+  rate-limit binding, with a password under 12 characters, or without the
+  session key. That limit is per
   IP, so the password's length is the real defence: use a long passphrase.
   Item text is only ever written to the page as text, and a link is stored
   only if it is `https`. The public read is not rate limited.
@@ -189,7 +194,9 @@ Not automatic, like the bug worker. Needs a Cloudflare login once
 2. `npm run gifts:schema` creates the table (safe to re-run), then
    `npm run gifts:seed` adds two starter items (Tennis Balls, Sneakers) to
    edit. The seed does nothing once the table holds any row.
-3. `npm run gifts:secret` and type the admin password (12+ characters).
+3. `npm run gifts:secret` and type the admin password (12+ characters), then
+   `npm run gifts:session-secret`, which generates the session key and stores
+   it without showing it.
 4. `npm run gifts:deploy`. It prints the worker's URL, which should be
    `https://emporium-gifts.wardcrazy01894.workers.dev`. If it differs, put the
    printed URL in `data-gifts-endpoint` (a test checks its shape).
@@ -198,7 +205,8 @@ Not automatic, like the bug worker. Needs a Cloudflare login once
 Redeploy (step 4) after any change under `worker/gifts/`. A schema change is a
 new statement in `worker/gifts/schema.sql` plus step 2.
 
-**Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) in
+**Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) and
+`SESSION_SECRET=...` (32+ characters) in
 `worker/gifts/.dev.vars` (gitignored), run `npm run gifts:schema:local` (and `npm run gifts:seed:local`) once,
 then `npm run gifts:dev` (port 8790) and `npm run dev`, and point
 `data-gifts-endpoint` at `http://localhost:8790` without committing that.
@@ -209,7 +217,7 @@ D1 keeps 30 days of point-in-time backups (`wrangler d1 time-travel`).
 
 **Diagnose a failure:** `npx wrangler@4 tail -c worker/gifts/wrangler.toml`.
 403 is an origin not in `ALLOWED_ORIGIN`; 401 an expired or missing session;
-429 the login limit; 503 a missing binding or password.
+429 the login limit; 503 a missing binding, password or session key.
 
 ## Repo settings
 

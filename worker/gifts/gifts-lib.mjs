@@ -10,6 +10,7 @@ export const MAX_TITLE = 80
 export const MAX_DETAILS = 1_000
 export const MAX_URL = 500
 export const MIN_PASSWORD = 12
+export const MIN_SESSION_SECRET = 32
 export const SESSION_SECONDS = 30 * 24 * 60 * 60
 
 export function cors(env, origin) {
@@ -45,10 +46,21 @@ function sameString(a, b) {
   return diff === 0
 }
 
-/** True only for a configured password of a sensible length. */
+/** True only for a configured password of a sensible length AND a random
+ *  session-signing secret. */
 export function passwordConfigured(env) {
-  return typeof env.ADMIN_PASSWORD === 'string' && env.ADMIN_PASSWORD.length >= MIN_PASSWORD
+  return (
+    typeof env.ADMIN_PASSWORD === 'string' &&
+    env.ADMIN_PASSWORD.length >= MIN_PASSWORD &&
+    typeof env.SESSION_SECRET === 'string' &&
+    env.SESSION_SECRET.length >= MIN_SESSION_SECRET
+  )
 }
+
+/** Sessions are signed with the random SESSION_SECRET, so a leaked token gives
+ *  nothing to guess the password against offline. The password is mixed in so
+ *  that changing it still signs every device out. */
+const sessionKey = (env) => `${env.SESSION_SECRET}\n${env.ADMIN_PASSWORD}`
 
 /** Both sides are hashed first, so the comparison leaks neither length nor
  *  how many leading characters matched. */
@@ -61,19 +73,19 @@ export async function passwordMatches(env, candidate) {
   return sameString(want, got)
 }
 
-/** A session is "<expiry, epoch seconds>.<HMAC of it>", keyed by the admin
- *  password: nothing is stored server-side, and changing the password signs
- *  every device out. */
+/** A session is "<expiry, epoch seconds>.<HMAC of it>". Nothing is stored
+ *  server-side, so a session cannot be revoked one at a time: changing the
+ *  password or SESSION_SECRET ends all of them. */
 export async function issueToken(env, nowMs = Date.now()) {
   const expires = Math.floor(nowMs / 1000) + SESSION_SECONDS
-  return { token: `${expires}.${await hmac(env.ADMIN_PASSWORD, `session:${expires}`)}`, expires }
+  return { token: `${expires}.${await hmac(sessionKey(env), `session:${expires}`)}`, expires }
 }
 
 export async function tokenValid(env, token, nowMs = Date.now()) {
   if (!passwordConfigured(env) || typeof token !== 'string') return false
   const m = token.match(/^(\d{1,12})\.([0-9a-f]{64})$/)
   if (!m || Number(m[1]) * 1000 <= nowMs) return false
-  return sameString(await hmac(env.ADMIN_PASSWORD, `session:${m[1]}`), m[2])
+  return sameString(await hmac(sessionKey(env), `session:${m[1]}`), m[2])
 }
 
 export function bearer(request) {

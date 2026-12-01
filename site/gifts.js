@@ -178,9 +178,11 @@
           setToken(null)
           return load()
         }
+        // The owner's tools stay put while signed in, so a blip right after a
+        // save still leaves the form, its error and Sign out on screen.
         list.textContent = ''
         count.hidden = true
-        admin.hidden = true
+        admin.hidden = !token
         status.hidden = false
         status.textContent = "Couldn't load the list. Try again in a moment."
       },
@@ -201,18 +203,24 @@
     formError.hidden = false
     admin.scrollIntoView({ block: 'nearest' })
   }
-  // One change at a time; `send` starts the request only if nothing is pending.
+  // One change at a time. While it is in flight every owner button is
+  // disabled, so a click is never silently dropped; `send` starts the request.
+  function setBusy(on) {
+    busy = on
+    saveButton.disabled = on
+    document.querySelectorAll('.gift-tools button').forEach(function (b) {
+      b.disabled = on
+    })
+  }
   function run(send) {
     if (busy) return
-    busy = true
+    setBusy(true)
     formError.hidden = true
-    saveButton.disabled = true
-    send()
-      .then(load, fail)
-      .then(function () {
-        busy = false
-        saveButton.disabled = false
-      })
+    var done = function () {
+      setBusy(false)
+    }
+    // Both arms, so nothing thrown along the way can leave the page stuck busy.
+    send().then(load, fail).then(done, done)
   }
   function change(item, fields) {
     run(function () {
@@ -220,6 +228,7 @@
     })
   }
   function remove(item) {
+    if (busy) return
     if (!window.confirm('Delete "' + item.title + '" for good? Mark it bought to keep a record.'))
       return
     if (editing && editing.id === item.id) stopEdit()
@@ -228,6 +237,7 @@
     })
   }
   function startEdit(item) {
+    if (busy) return
     editing = item
     form.elements.title.value = item.title
     form.elements.details.value = item.details

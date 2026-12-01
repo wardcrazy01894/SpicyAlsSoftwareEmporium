@@ -26,6 +26,7 @@
  *
  * Vars / secrets (wrangler.toml, `wrangler secret put`):
  *   ADMIN_PASSWORD  (secret) the admin password, 12+ characters
+ *   SESSION_SECRET  (secret) random key that signs sessions, 32+ characters
  *   ALLOWED_ORIGIN  comma-separated origin allowlist ("*" disables — dev only)
  *   DB              (D1 binding) the registry database
  *   LOGIN_LIMITER   (native rate-limit binding) per-IP limiter for /login
@@ -69,7 +70,11 @@ async function readJson(request) {
 async function login(request, env, headers) {
   // Fail CLOSED without the brute-force control or a usable password.
   if (!env.LOGIN_LIMITER || !passwordConfigured(env))
-    return json({ error: 'login disabled: configure a rate limit and a password' }, 503, headers)
+    return json(
+      { error: 'login disabled: configure a rate limit, a password and a session secret' },
+      503,
+      headers,
+    )
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
   const { success } = await env.LOGIN_LIMITER.limit({ key: ip })
   if (!success) return json({ error: 'too many tries, wait a minute' }, 429, headers)

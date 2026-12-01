@@ -5,6 +5,7 @@
 #   npm run gifts:schema      # once: creates the table
 #   npm run gifts:seed        # once, optional: two starter items to edit
 #   npm run gifts:secret      # once: type the admin password (12+ characters)
+#   npm run gifts:session-secret   # once: generates and stores the session key
 #   npm run gifts:deploy
 
 name = "emporium-gifts"
@@ -35,5 +36,6 @@ namespace_id = "7002"
   limit = 5
   period = 60
 
-# --- Secret (`npm run gifts:secret`) -----------------------------------------
-# ADMIN_PASSWORD  REQUIRED: the admin password, 12+ characters
+# --- Secrets -----------------------------------------------------------------
+# ADMIN_PASSWORD  REQUIRED (`npm run gifts:secret`): the admin password, 12+ characters
+# SESSION_SECRET  REQUIRED (`npm run gifts:session-secret`): random key that signs sessions

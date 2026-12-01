@@ -32,6 +32,7 @@ beforeEach(() => {
   env = {
     ALLOWED_ORIGIN: `${ORIGIN},http://localhost:8000`,
     ADMIN_PASSWORD: PASSWORD,
+    SESSION_SECRET: 's'.repeat(64),
     DB: fakeD1(),
     LOGIN_LIMITER: { limit: async () => ({ success: true }) },
   }
@@ -65,6 +66,13 @@ test('worker: answers the CORS preflight, and refuses foreign origins and unknow
   assert.match(pre.headers.get('Access-Control-Allow-Methods'), /PATCH/)
   assert.match(pre.headers.get('Access-Control-Allow-Headers'), /Authorization/)
   assert.equal((await call('GET', '/items', { origin: 'https://evil.example' })).status, 403)
+  // A valid session does not excuse a foreign origin; no Origin at all (curl,
+  // a same-origin navigation) is allowed, and the session is what guards writes.
+  const token = await signIn()
+  const foreign = { token, origin: 'https://evil.example', body: { title: 'x' } }
+  assert.equal((await call('POST', '/items', foreign)).status, 403)
+  assert.equal((await call('GET', '/items', { origin: null })).status, 200)
+  assert.equal((await call('POST', '/items', { origin: null, body: { title: 'x' } })).status, 401)
   for (const [method, path] of [
     ['GET', '/'],
     ['GET', '/login'],
@@ -109,6 +117,12 @@ test('worker: sign-in fails closed without a limiter or with a weak or missing p
   assert.equal((await attempt()).status, 503)
   env.ADMIN_PASSWORD = undefined
   assert.equal((await attempt()).status, 503)
+  env.ADMIN_PASSWORD = PASSWORD
+  for (const secret of [undefined, 'too-short']) {
+    env.SESSION_SECRET = secret
+    assert.equal((await attempt()).status, 503, `session secret ${secret}`)
+  }
+  env.ADMIN_PASSWORD = undefined
   // And with no password configured, no token can be valid either.
   assert.equal(await tokenValid(env, `9999999999.${'0'.repeat(64)}`), false)
 })
@@ -119,12 +133,22 @@ test('worker: nothing can be added, changed or removed without a valid session',
   const path = `/items/${data.item.id}`
 
   const expired = (await issueToken(env, Date.now() - (SESSION_SECONDS + 60) * 1000)).token
-  const otherPassword = (await issueToken({ ADMIN_PASSWORD: 'a different password' })).token
+  const otherPassword = (await issueToken({ ...env, ADMIN_PASSWORD: 'a different password' })).token
+  // Knowing the password is not enough to mint a session: the key is random.
+  const otherSecret = (await issueToken({ ...env, SESSION_SECRET: 'x'.repeat(64) })).token
   const forged = `${token.split('.')[0]}.${'0'.repeat(64)}`
   // A later expiry glued onto a real signature.
   const stretched = `${Number(token.split('.')[0]) + 1}.${token.split('.')[1]}`
 
-  for (const bad of [undefined, 'garbage', expired, otherPassword, forged, stretched]) {
+  for (const bad of [
+    undefined,
+    'garbage',
+    expired,
+    otherPassword,
+    otherSecret,
+    forged,
+    stretched,
+  ]) {
     const label = `token ${bad}`
     assert.equal(
       (await call('POST', '/items', { token: bad, body: { title: 'x' } })).status,
