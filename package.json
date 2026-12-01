@@ -9,13 +9,21 @@
   },
   "scripts": {
     "dev": "python3 -m http.server 8000 --directory site",
-    "lint": "html-validate site/index.html",
+    "lint": "html-validate site/index.html site/gifts.html",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test \"tests/*.test.mjs\"",
     "bug:secret": "npx wrangler@4 secret put GH_TOKEN -c worker/wrangler.toml",
     "bug:deploy": "npx wrangler@4 deploy -c worker/wrangler.toml",
-    "bug:dev": "npx wrangler@4 dev -c worker/wrangler.toml --port 8789"
+    "bug:dev": "npx wrangler@4 dev -c worker/wrangler.toml --port 8789",
+    "gifts:db:create": "npx wrangler@4 d1 create emporium-gifts",
+    "gifts:schema": "npx wrangler@4 d1 execute emporium-gifts --remote --file worker/gifts/schema.sql -c worker/gifts/wrangler.toml",
+    "gifts:schema:local": "npx wrangler@4 d1 execute emporium-gifts --local --file worker/gifts/schema.sql -c worker/gifts/wrangler.toml",
+    "gifts:seed": "npx wrangler@4 d1 execute emporium-gifts --remote --file worker/gifts/seed.sql -c worker/gifts/wrangler.toml",
+    "gifts:seed:local": "npx wrangler@4 d1 execute emporium-gifts --local --file worker/gifts/seed.sql -c worker/gifts/wrangler.toml",
+    "gifts:secret": "npx wrangler@4 secret put ADMIN_PASSWORD -c worker/gifts/wrangler.toml",
+    "gifts:deploy": "npx wrangler@4 deploy -c worker/gifts/wrangler.toml",
+    "gifts:dev": "npx wrangler@4 dev -c worker/gifts/wrangler.toml --port 8790"
   },
   "devDependencies": {
     "html-validate": "^11.23.0",

@@ -1,0 +1,387 @@
+// The gift registry: the worker (worker/gifts/) run end to end against a real
+// SQLite database built from its own schema.sql, and the wiring between the
+// worker's config and site/gifts.html.
+import { beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+import handler from '../worker/gifts/gifts.mjs'
+import { cleanItem, issueToken, SESSION_SECONDS, tokenValid } from '../worker/gifts/gifts-lib.mjs'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const ORIGIN = 'https://emporium.example'
+const PASSWORD = 'correct horse battery'
+const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8')
+
+/** The slice of the D1 API the worker uses, over node's built-in SQLite. */
+function fakeD1() {
+  const db = new DatabaseSync(':memory:')
+  db.exec(read('worker', 'gifts', 'schema.sql'))
+  const statement = (sql, args) => ({
+    bind: (...next) => statement(sql, next),
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+  })
+  return { prepare: (sql) => statement(sql, []), raw: db }
+}
+
+let env
+beforeEach(() => {
+  env = {
+    ALLOWED_ORIGIN: `${ORIGIN},http://localhost:8000`,
+    ADMIN_PASSWORD: PASSWORD,
+    DB: fakeD1(),
+    LOGIN_LIMITER: { limit: async () => ({ success: true }) },
+  }
+})
+
+const call = async (method, path, { body, token, origin = ORIGIN, headers = {} } = {}) => {
+  const res = await handler.fetch(
+    new Request(`https://worker.example${path}`, {
+      method,
+      headers: {
+        ...(origin ? { Origin: origin } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'CF-Connecting-IP': '203.0.113.7',
+        ...headers,
+      },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    }),
+    env,
+  )
+  return { status: res.status, headers: res.headers, data: await res.json().catch(() => null) }
+}
+const signIn = async () =>
+  (await call('POST', '/login', { body: { password: PASSWORD } })).data.token
+const titles = (res) => res.data.items.map((i) => i.title)
+
+test('worker: answers the CORS preflight, and refuses foreign origins and unknown routes', async () => {
+  const pre = await call('OPTIONS', '/items')
+  assert.equal(pre.status, 204)
+  assert.equal(pre.headers.get('Access-Control-Allow-Origin'), ORIGIN)
+  assert.match(pre.headers.get('Access-Control-Allow-Methods'), /PATCH/)
+  assert.match(pre.headers.get('Access-Control-Allow-Headers'), /Authorization/)
+  assert.equal((await call('GET', '/items', { origin: 'https://evil.example' })).status, 403)
+  for (const [method, path] of [
+    ['GET', '/'],
+    ['GET', '/login'],
+    ['PUT', '/items'],
+    ['PATCH', '/items'],
+    ['DELETE', '/items/abc'],
+    ['DELETE', '/items/0'],
+  ]) {
+    assert.equal((await call(method, path)).status, 404, `${method} ${path}`)
+  }
+})
+
+test('worker: signing in needs the password, and is rate limited per IP', async () => {
+  assert.equal((await call('POST', '/login', { body: { password: 'nope' } })).status, 401)
+  assert.equal((await call('POST', '/login', { body: {} })).status, 401)
+  assert.equal((await call('POST', '/login', { body: { password: ['x'] } })).status, 401)
+  assert.equal((await call('POST', '/login', { body: '{ not json' })).status, 400)
+
+  const ok = await call('POST', '/login', { body: { password: PASSWORD } })
+  assert.equal(ok.status, 200)
+  assert.match(ok.data.token, /^\d+\.[0-9a-f]{64}$/)
+  assert.equal(ok.headers.get('Cache-Control'), 'no-store')
+
+  const keys = []
+  env.LOGIN_LIMITER = {
+    limit: async ({ key }) => {
+      keys.push(key)
+      return { success: false }
+    },
+  }
+  // Even the right password is refused once the limit is hit.
+  assert.equal((await call('POST', '/login', { body: { password: PASSWORD } })).status, 429)
+  assert.deepEqual(keys, ['203.0.113.7'])
+})
+
+test('worker: sign-in fails closed without a limiter or with a weak or missing password', async () => {
+  const attempt = () => call('POST', '/login', { body: { password: env.ADMIN_PASSWORD ?? '' } })
+  env.LOGIN_LIMITER = undefined
+  assert.equal((await attempt()).status, 503)
+  env.LOGIN_LIMITER = { limit: async () => ({ success: true }) }
+  env.ADMIN_PASSWORD = 'short'
+  assert.equal((await attempt()).status, 503)
+  env.ADMIN_PASSWORD = undefined
+  assert.equal((await attempt()).status, 503)
+  // And with no password configured, no token can be valid either.
+  assert.equal(await tokenValid(env, `9999999999.${'0'.repeat(64)}`), false)
+})
+
+test('worker: nothing can be added, changed or removed without a valid session', async () => {
+  const token = await signIn()
+  const { data } = await call('POST', '/items', { token, body: { title: 'Tennis balls' } })
+  const path = `/items/${data.item.id}`
+
+  const expired = (await issueToken(env, Date.now() - (SESSION_SECONDS + 60) * 1000)).token
+  const otherPassword = (await issueToken({ ADMIN_PASSWORD: 'a different password' })).token
+  const forged = `${token.split('.')[0]}.${'0'.repeat(64)}`
+  // A later expiry glued onto a real signature.
+  const stretched = `${Number(token.split('.')[0]) + 1}.${token.split('.')[1]}`
+
+  for (const bad of [undefined, 'garbage', expired, otherPassword, forged, stretched]) {
+    const label = `token ${bad}`
+    assert.equal(
+      (await call('POST', '/items', { token: bad, body: { title: 'x' } })).status,
+      401,
+      label,
+    )
+    assert.equal(
+      (await call('PATCH', path, { token: bad, body: { bought: true } })).status,
+      401,
+      label,
+    )
+    assert.equal((await call('DELETE', path, { token: bad })).status, 401, label)
+    // A bad session is told so on the public read too, so the page can drop it.
+    assert.equal((await call('GET', '/items', { token: bad })).status, bad ? 401 : 200, label)
+  }
+  assert.deepEqual(titles(await call('GET', '/items')), ['Tennis balls'], 'the item is untouched')
+})
+
+test('worker: an added item appears for everyone, newest first, with its details', async () => {
+  const token = await signIn()
+  const add = await call('POST', '/items', {
+    token,
+    body: { title: '  Tennis balls ', details: 'Wilson US Open Extra Duty' },
+  })
+  assert.equal(add.status, 201)
+  await call('POST', '/items', {
+    token,
+    body: {
+      title: 'Sneakers',
+      details: 'Size 8.\nBlack, minimal logos, white bottoms.',
+      url: 'https://shoes.example/pair',
+    },
+  })
+  const pub = await call('GET', '/items')
+  assert.equal(pub.data.admin, false)
+  assert.deepEqual(pub.data.items, [
+    {
+      id: 2,
+      title: 'Sneakers',
+      details: 'Size 8.\nBlack, minimal logos, white bottoms.',
+      url: 'https://shoes.example/pair',
+      bought: false,
+    },
+    { id: 1, title: 'Tennis balls', details: 'Wilson US Open Extra Duty', url: '', bought: false },
+  ])
+})
+
+test('worker: a bought item leaves the public list but stays in the database', async () => {
+  const token = await signIn()
+  await call('POST', '/items', { token, body: { title: 'Tennis balls' } })
+  await call('POST', '/items', { token, body: { title: 'Sneakers' } })
+
+  const bought = await call('PATCH', '/items/1', { token, body: { bought: true } })
+  assert.equal(bought.status, 200)
+  assert.equal(bought.data.item.bought, true)
+
+  assert.deepEqual(titles(await call('GET', '/items')), ['Sneakers'])
+  const mine = await call('GET', '/items', { token })
+  assert.equal(mine.data.admin, true)
+  assert.deepEqual(
+    mine.data.items.map((i) => [i.title, i.bought]),
+    [
+      ['Sneakers', false],
+      ['Tennis balls', true],
+    ],
+  )
+  const kept = env.DB.raw.prepare('SELECT title, bought_at FROM items WHERE id = 1').get()
+  assert.equal(kept.title, 'Tennis balls')
+  assert.match(kept.bought_at, /^\d{4}-\d\d-\d\dT/)
+
+  // Putting it back makes it public again.
+  await call('PATCH', '/items/1', { token, body: { bought: false } })
+  assert.deepEqual(titles(await call('GET', '/items')), ['Sneakers', 'Tennis balls'])
+})
+
+test('worker: editing changes only the fields sent; deleting removes the row', async () => {
+  const token = await signIn()
+  await call('POST', '/items', {
+    token,
+    body: { title: 'Sneakers', details: 'Size 8', url: 'https://shoes.example/' },
+  })
+  const edit = await call('PATCH', '/items/1', { token, body: { details: 'Size 8, black' } })
+  assert.deepEqual(edit.data.item, {
+    id: 1,
+    title: 'Sneakers',
+    details: 'Size 8, black',
+    url: 'https://shoes.example/',
+    bought: false,
+  })
+  assert.equal((await call('PATCH', '/items/1', { token, body: { url: '' } })).data.item.url, '')
+  assert.equal((await call('PATCH', '/items/99', { token, body: { title: 'x' } })).status, 404)
+  assert.equal((await call('DELETE', '/items/99', { token })).status, 404)
+  assert.equal((await call('DELETE', '/items/1', { token })).status, 200)
+  assert.deepEqual(titles(await call('GET', '/items', { token })), [])
+})
+
+test('worker: rejects bad items and oversized bodies, and stores nothing', async () => {
+  const token = await signIn()
+  const add = (body, headers) => call('POST', '/items', { token, body, headers })
+  for (const body of [
+    {},
+    { title: '   ' },
+    { title: 7 },
+    { title: 'x'.repeat(81) },
+    { title: 'ok', details: 'x'.repeat(1001) },
+    { title: 'ok', url: 'javascript:alert(1)' },
+    { title: 'ok', url: 'http://insecure.example/' },
+    { title: 'ok', url: 'not a link' },
+    ['title'],
+    '{ not json',
+  ]) {
+    assert.equal((await add(body)).status, 400, JSON.stringify(body))
+  }
+  assert.equal((await add({ title: 'ok' }, { 'Content-Length': '999999' })).status, 413)
+  assert.equal((await add({ title: 'ok', details: 'x'.repeat(9000) })).status, 413)
+  await add({ title: 'Real one' })
+  for (const body of [{}, { bought: 'yes' }, { title: '' }, { url: 'ftp://x.example' }]) {
+    const res = await call('PATCH', '/items/1', { token, body })
+    assert.equal(res.status, 400, JSON.stringify(body))
+  }
+  assert.deepEqual(titles(await call('GET', '/items')), ['Real one'])
+})
+
+test('worker: a database failure is a logged 500 that leaks no secret', async () => {
+  const token = await signIn()
+  const logged = []
+  const realError = console.error
+  console.error = (...args) => logged.push(JSON.stringify(args))
+  try {
+    env.DB = {
+      prepare: () => {
+        throw new Error('D1_DOWN')
+      },
+    }
+    const res = await call('GET', '/items', { token })
+    assert.equal(res.status, 500)
+    assert.deepEqual(res.data, { error: 'server error' })
+    env.DB = undefined
+    assert.equal((await call('GET', '/items')).status, 503)
+  } finally {
+    console.error = realError
+  }
+  assert.match(logged.join('\n'), /D1_DOWN/)
+  assert.doesNotMatch(logged.join('\n'), new RegExp(`${PASSWORD}|${token}`))
+})
+
+test('lib: cleanItem trims, normalises the link and ignores fields it does not know', () => {
+  assert.deepEqual(
+    cleanItem({ title: ' a ', details: 'b\r\nc', url: 'https://x.example', evil: 1 }),
+    {
+      value: { title: 'a', details: 'b\nc', url: 'https://x.example/' },
+    },
+  )
+  // `bought` is only settable through a change, never on creation.
+  assert.deepEqual(cleanItem({ title: 'a', bought: true }), { value: { title: 'a' } })
+  assert.deepEqual(cleanItem({ bought: true }, { partial: true }), { value: { bought: true } })
+})
+
+test('seed.sql: starts an empty registry with the two examples, and never runs twice', async () => {
+  const seed = read('worker', 'gifts', 'seed.sql')
+  env.DB.raw.exec(seed)
+  env.DB.raw.exec(seed)
+  const pub = await call('GET', '/items')
+  assert.deepEqual(titles(pub), ['Sneakers', 'Tennis Balls'])
+  assert.equal(pub.data.items[1].details, 'Wilson US Open Extra Duty')
+  assert.match(pub.data.items[0].details, /^Size 8\./)
+  // Once everything is bought the table is not "empty": the seed stays out.
+  const token = await signIn()
+  await call('PATCH', '/items/1', { token, body: { bought: true } })
+  await call('PATCH', '/items/2', { token, body: { bought: true } })
+  env.DB.raw.exec(seed)
+  assert.deepEqual(titles(await call('GET', '/items')), [])
+})
+
+// ---- the pages <-> worker wiring ----
+const index = read('site', 'index.html')
+const page = read('site', 'gifts.html')
+const js = read('site', 'gifts.js')
+const wrangler = read('worker', 'gifts', 'wrangler.toml')
+const tomlValue = (key) => wrangler.match(new RegExp(`^${key} = "([^"]*)"$`, 'm'))?.[1]
+const tags = (name) => page.match(new RegExp(`<${name}\\b[^>]*>`, 'g')) ?? []
+const attr = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]
+
+test('home page: the nav links to the registry as "🎁 Get me a gift"', () => {
+  const nav = index.split('<nav')[1].split('</nav>')[0]
+  assert.match(nav, /<a href="gifts\.html">🎁 Get me a gift<\/a>/)
+  assert.ok(existsSync(join(ROOT, 'site', 'gifts.html')))
+})
+
+test('gifts page: local URLs are relative and exist, external ones are https and noopener', () => {
+  const urls = [
+    ...tags('a').map((t) => attr(t, 'href')),
+    ...tags('link').map((t) => attr(t, 'href')),
+    ...tags('script').map((t) => attr(t, 'src')),
+  ].filter(Boolean)
+  assert.ok(urls.includes('gifts.js') && urls.includes('styles.css') && urls.includes('./'))
+  for (const u of urls) {
+    if (/^[a-z]+:/.test(u)) {
+      assert.match(u, /^https:\/\//, u)
+      continue
+    }
+    assert.ok(!u.startsWith('/'), `root-relative URL: ${u}`)
+    const file = u.split(/[?#]/)[0]
+    if (file !== './') assert.ok(existsSync(join(ROOT, 'site', file)), `missing file: site/${u}`)
+  }
+  for (const t of tags('a')) {
+    assert.ok(attr(t, 'href'), `unreadable href: ${t}`)
+    if (attr(t, 'target') === '_blank') assert.match(attr(t, 'rel') ?? '', /\bnoopener\b/, t)
+  }
+  // The site URL lives only in index.html, so this page survives a domain move untouched.
+  assert.doesNotMatch(page, /rel="canonical"|property="og:/)
+  assert.match(page, /<meta name="robots" content="noindex" \/>/)
+})
+
+test('gifts page: names the worker endpoint, and says so when JavaScript is off', () => {
+  const section = tags('section').find((t) => /\sdata-gifts[\s>]/.test(t))
+  assert.ok(section, 'no <section data-gifts>')
+  const endpoint = attr(section, 'data-gifts-endpoint')
+  assert.notEqual(endpoint, undefined, 'data-gifts-endpoint attribute is missing')
+  if (endpoint) {
+    assert.match(
+      endpoint,
+      new RegExp(`^https://${tomlValue('name')}\\.[a-z0-9-]+\\.workers\\.dev$`),
+    )
+  }
+  assert.match(page, /data-gift-status>\s*The list is loaded with JavaScript/)
+  // Owner tools ship hidden; gifts.js reveals them only with a session.
+  assert.match(page, /<section id="admin"[^>]*\sdata-gift-admin hidden>/)
+})
+
+test('gifts page: the Venmo block is hidden until a plausible handle is set', () => {
+  const venmo = tags('section').find((t) => /\sdata-venmo=/.test(t))
+  assert.ok(venmo, 'no <section data-venmo>')
+  assert.match(venmo, /\shidden>$/, 'ships hidden, so an unset handle shows nothing')
+  assert.match(attr(venmo, 'data-venmo'), /^[A-Za-z0-9_-]{0,30}$/, 'the handle, without the @')
+  assert.match(js, /'https:\/\/venmo\.com\/u\/' \+ handle/)
+})
+
+test('gifts page: the footer ends with the house line', () => {
+  const footer = page.split('<footer')[1]?.split('</footer>')[0] ?? ''
+  const last = [...footer.matchAll(/<p>([\s\S]*?)<\/p>/g)].at(-1)?.[1] ?? ''
+  assert.equal(last.replace(/<[^>]+>/g, '').trim(), 'A Spicy Al Software Solution')
+})
+
+test('gifts.js: list text is never written as HTML', () => {
+  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/)
+})
+
+test("gifts worker config: the live site's origin is allowed, the database and limiter are bound", () => {
+  const canonical = index.match(/<link rel="canonical" href="([^"]+)"/)?.[1]
+  const origins = tomlValue('ALLOWED_ORIGIN').split(',')
+  assert.ok(origins.includes(new URL(canonical).origin), `${canonical} not in ALLOWED_ORIGIN`)
+  assert.ok(!origins.includes('*'), 'ALLOWED_ORIGIN must not be a wildcard')
+  assert.match(wrangler, /^\[\[d1_databases\]\]\nbinding = "DB"$/m)
+  assert.match(wrangler, /^\[\[ratelimits\]\]\nname = "LOGIN_LIMITER"$/m)
+  // Rate-limit namespaces are account-wide: sharing one would pool the bug
+  // worker's reports with password attempts.
+  const ns = (toml) => toml.match(/^namespace_id = "(\d+)"$/m)?.[1]
+  assert.notEqual(ns(wrangler), ns(read('worker', 'wrangler.toml')))
+})

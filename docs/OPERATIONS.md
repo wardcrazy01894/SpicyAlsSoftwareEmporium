@@ -6,8 +6,9 @@
 - **Host:** GitHub Pages, deployed by `.github/workflows/deploy.yml` (Actions
   build type). Every push to `main` uploads `site/` as-is and publishes it;
   there is no build step. `workflow_dispatch` re-deploys by hand.
-- **Cost:** $0. The page itself has no backend; the one moving part is the
-  bug-report worker below (Cloudflare Workers free plan, one secret).
+- **Cost:** $0. The home page has no backend; the moving parts are the two
+  workers below (Cloudflare Workers free plan): bug reports, and the gift
+  registry with its D1 database.
 
 Pages was enabled once through the API (the workflow's token cannot create a
 Pages site on a new repo):
@@ -67,9 +68,11 @@ WhereHePlay:
 
 6. Update the repo's homepage: `gh repo edit --homepage https://example.com/`.
 
-7. Redeploy the bug-report worker: `npm run bug:deploy`. The script rewrote the
-   site origin in `worker/wrangler.toml`, and until the worker is redeployed it
-   refuses reports from the new domain (the form then offers the GitHub link).
+7. Redeploy both workers: `npm run bug:deploy && npm run gifts:deploy`. The
+   script rewrote the site origin in `worker/wrangler.toml` and
+   `worker/gifts/wrangler.toml`, and until they are redeployed the bug worker
+   refuses reports from the new domain (the form then offers the GitHub link)
+   and the gift list fails to load there.
 
 ### Redirect domains
 
@@ -141,6 +144,72 @@ already an allowed origin.
 **Diagnose a failure:** `npx wrangler@4 tail -c worker/wrangler.toml` shows the
 worker's log, which records GitHub's status and error body (never the token).
 403 from the worker is an origin not in `ALLOWED_ORIGIN`; 429 is the rate limit.
+
+## Gift registry
+
+`site/gifts.html` ("🎁 Get me a gift" in the nav) is Al's wish list. The items
+live in a Cloudflare D1 database behind a second worker, `emporium-gifts`
+(`worker/gifts/`). Anyone can read the list; only the owner can change it.
+
+- **What visitors see:** each unbought item as a title; tapping it opens the
+  details and an optional link. Bought items are never sent to them.
+- **Owner sign-in:** the footer's _Owner sign-in_ asks for the admin password.
+  The worker answers with a session token (30 days) that the browser keeps in
+  `localStorage`. Signed in, the page adds a form to add items, _Mark as
+  bought_ / _Edit_ / _Delete_ on each item, and an _Already bought_ list where
+  an item can be put back. _Delete_ removes the row for good; _Mark as bought_
+  only sets `bought_at`.
+- **No code change to update the list.** Adding, editing, buying and deleting
+  all happen on the page and are live at once: no PR, no deploy. The repo holds
+  only the table's shape and the one-time starter items.
+- **API:** `GET /items` (public; with a session, bought items too),
+  `POST /login`, `POST /items`, `PATCH /items/:id`, `DELETE /items/:id`.
+- **Where the page finds it:** the `data-gifts-endpoint` attribute in
+  `site/gifts.html`.
+- **Venmo:** the `data-venmo` attribute in `site/gifts.html` holds the Venmo
+  username without the `@`. While it is empty the Venmo block stays hidden.
+- **Without JavaScript** the page says the list needs it. This is the one page
+  where that is unavoidable: the list is live data.
+- **Hardening:** every write needs the session; sessions are signed with the
+  password, so changing it (`npm run gifts:secret`) signs every device out.
+  `/login` allows 5 tries per IP per 60 s and fails closed (503) without its
+  rate-limit binding or with a password under 12 characters. That limit is per
+  IP, so the password's length is the real defence: use a long passphrase.
+  Item text is only ever written to the page as text, and a link is stored
+  only if it is `https`. The public read is not rate limited.
+
+### Deploy the gifts worker
+
+Not automatic, like the bug worker. Needs a Cloudflare login once
+(`npx wrangler@4 login`).
+
+1. `npm run gifts:db:create`. It prints a `database_id`: put it in
+   `worker/gifts/wrangler.toml` and commit that. (Done on 2026-11-30; only
+   needed again when starting over on another Cloudflare account.)
+2. `npm run gifts:schema` creates the table (safe to re-run), then
+   `npm run gifts:seed` adds two starter items (Tennis Balls, Sneakers) to
+   edit. The seed does nothing once the table holds any row.
+3. `npm run gifts:secret` and type the admin password (12+ characters).
+4. `npm run gifts:deploy`. It prints the worker's URL, which should be
+   `https://emporium-gifts.wardcrazy01894.workers.dev`. If it differs, put the
+   printed URL in `data-gifts-endpoint` (a test checks its shape).
+5. Open the live page, sign in, add an item.
+
+Redeploy (step 4) after any change under `worker/gifts/`. A schema change is a
+new statement in `worker/gifts/schema.sql` plus step 2.
+
+**Try it locally:** put `ADMIN_PASSWORD=...` (12+ characters) in
+`worker/gifts/.dev.vars` (gitignored), run `npm run gifts:schema:local` (and `npm run gifts:seed:local`) once,
+then `npm run gifts:dev` (port 8790) and `npm run dev`, and point
+`data-gifts-endpoint` at `http://localhost:8790` without committing that.
+
+**Look at the data:**
+`npx wrangler@4 d1 execute emporium-gifts --remote -c worker/gifts/wrangler.toml --command "SELECT * FROM items"`.
+D1 keeps 30 days of point-in-time backups (`wrangler d1 time-travel`).
+
+**Diagnose a failure:** `npx wrangler@4 tail -c worker/gifts/wrangler.toml`.
+403 is an origin not in `ALLOWED_ORIGIN`; 401 an expired or missing session;
+429 the login limit; 503 a missing binding or password.
 
 ## Repo settings
 

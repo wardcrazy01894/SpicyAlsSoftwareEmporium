@@ -141,7 +141,13 @@ test('the footer ends with the house line', () => {
 test('set-domain.sh repoints the tags, README, ops doc, worker origin and CNAME in one go', () => {
   const root = mkdtempSync(join(tmpdir(), 'set-domain-'))
   const repo = join(SITE, '..')
-  for (const f of ['site/index.html', 'README.md', 'docs/OPERATIONS.md', 'worker/wrangler.toml']) {
+  for (const f of [
+    'site/index.html',
+    'README.md',
+    'docs/OPERATIONS.md',
+    'worker/wrangler.toml',
+    'worker/gifts/wrangler.toml',
+  ]) {
     mkdirSync(dirname(join(root, f)), { recursive: true })
     cpSync(join(repo, f), join(root, f))
   }
@@ -165,6 +171,11 @@ test('set-domain.sh repoints the tags, README, ops doc, worker origin and CNAME 
     // The bug-report worker must accept reports from the new origin.
     assert.match(
       read('worker/wrangler.toml'),
+      /^ALLOWED_ORIGIN = "https:\/\/spicy\.example,http:\/\/localhost:8000"$/m,
+    )
+    // So must the gift-registry worker.
+    assert.match(
+      read('worker/gifts/wrangler.toml'),
       /^ALLOWED_ORIGIN = "https:\/\/spicy\.example,http:\/\/localhost:8000"$/m,
     )
     for (const f of ['site/index.html', 'README.md']) {

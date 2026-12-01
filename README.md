@@ -49,21 +49,29 @@ GitHub Pages exactly as it is, and the page is complete without JavaScript.
 ```
 site/
   index.html    the page — every game and project is a block of HTML here
+  gifts.html    "🎁 Get me a gift": Al's wish list, plus the owner's sign-in
   styles.css    design tokens (light + dark) and layout
   app.js        theme toggle, "Surprise me", "played today" badges, bug-report form
+  gifts.js      loads the wish list; add / mark bought / edit / delete once signed in
   covers/       960×600 JPEG card covers (16:10)
   og-image.png  1200×630 share image
   favicon.svg
 worker/         emporium-bug: a Cloudflare Worker that turns a bug report into a GitHub issue
+worker/gifts/   emporium-gifts: a Cloudflare Worker + D1 database behind the wish list
 tests/          structural guards and the worker's tests (node --test, no dependencies)
 scripts/        protect-main.sh (repo settings), set-domain.sh (domain cutover)
-docs/OPERATIONS.md   deploy, custom-domain cutover, bug reports, repo settings
+docs/OPERATIONS.md   deploy, custom-domain cutover, bug reports, gift registry, repo settings
 ```
 
-The footer's **🐛 Report a bug** link is the one thing with a backend. It posts
-to the worker, which files an issue here; without JavaScript, or if the worker
-is down, it hands over to GitHub's own issue form. The worker is deployed by
-hand: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#bug-reports).
+Two things have a backend, each a Cloudflare Worker deployed by hand:
+
+- The **🐛 Report a bug** link posts to `emporium-bug`, which files an issue
+  here; without JavaScript, or if the worker is down, it hands over to GitHub's
+  own issue form. [`docs/OPERATIONS.md`](docs/OPERATIONS.md#bug-reports).
+- The **🎁 Get me a gift** page reads Al's wish list from `emporium-gifts`.
+  Anyone can read it; only Al, signed in with a password, can add items, edit
+  them, or mark them bought (which hides them but keeps the record).
+  [`docs/OPERATIONS.md`](docs/OPERATIONS.md#gift-registry).
 
 ## 🚀 Run it
 

@@ -189,6 +189,7 @@ p {
 }
 .site-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-left: 6px;
 }
@@ -557,6 +558,118 @@ section[id] {
 .bug-actions .key:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+/* ---------- gift registry (gifts.html) ---------- */
+.site-nav a[aria-current='page'] {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.gift-list {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gift {
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--cap);
+}
+.gift summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 17px;
+  border-radius: var(--radius);
+  font: 800 1.15rem/1.2 var(--font-display);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  list-style: none;
+}
+.gift summary::-webkit-details-marker {
+  display: none;
+}
+.gift summary::after {
+  content: '+';
+  flex: none;
+  color: var(--chili);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+.gift details[open] summary::after {
+  content: '−';
+}
+.gift-more {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 18px 20px;
+}
+.gift-details {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.gift-none,
+.gift-status {
+  color: var(--ink-soft);
+}
+.gift-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--line-strong);
+}
+.gift-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 760px;
+  padding: 18px 18px 22px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--cap);
+}
+.gift-form label {
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+.gift-form input,
+.gift-form textarea,
+.bug-dialog input:not([type='checkbox']) {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.gift-form textarea {
+  resize: vertical;
+}
+.gift-bought-head {
+  margin-top: 30px;
+}
+.venmo a {
+  white-space: nowrap;
+}
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 @media (max-width: 720px) {

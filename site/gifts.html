@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Get Spicy Al a gift: the wish list</title>
+    <meta
+      name="description"
+      content="Spicy Al's wish list: things he would be glad to get, with the details that make them the right ones."
+    />
+    <!-- A page for friends and family, not for search engines. -->
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Figtree:wght@400..700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script>
+      // Apply a saved theme before first paint so the page never flashes.
+      try {
+        var t = localStorage.getItem('emporium:theme')
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="./" aria-label="Spicy Al's Software Emporium home">
+          <span class="brand-mark" aria-hidden="true">🌶️</span>
+          <span class="brand-name">Spicy Al's <span>Software Emporium</span></span>
+        </a>
+        <nav class="site-nav" aria-label="Main">
+          <a href="./#games">Games</a>
+          <a href="./#projects">Other projects</a>
+          <a href="gifts.html" aria-current="page">🎁 Get me a gift</a>
+        </nav>
+        <div class="header-tools" data-needs-js hidden>
+          <button
+            class="key theme-toggle"
+            type="button"
+            data-theme-toggle
+            aria-label="Color theme: auto"
+          >
+            <span data-theme-icon aria-hidden="true">🌗</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap">
+        <section class="hero">
+          <h1>Get me a gift. <em>If you insist.</em></h1>
+          <p class="lede">
+            Things I'd be glad to get, kept in one place so nobody has to guess. Tap anything on the
+            list for the details: the size, the colour, the exact one.
+          </p>
+        </section>
+
+        <!-- data-gifts-endpoint is the emporium-gifts worker (worker/gifts/,
+             docs/OPERATIONS.md §Gift registry). gifts.js fills the list from it. -->
+        <section
+          id="list"
+          aria-labelledby="list-h"
+          data-gifts
+          data-gifts-endpoint="https://emporium-gifts.wardcrazy01894.workers.dev"
+        >
+          <div class="section-head">
+            <h2 id="list-h">The wish list</h2>
+            <span class="section-note" data-gift-count hidden></span>
+          </div>
+          <p class="gift-status" role="status" data-gift-status>
+            The list is loaded with JavaScript, which is switched off in this browser.
+          </p>
+          <ul class="gift-list" data-gift-list></ul>
+        </section>
+
+        <!-- data-venmo is the Venmo username, without the @. Empty hides this block. -->
+        <section class="about venmo" aria-labelledby="venmo-h" data-venmo="Alex-Lancaster-1" hidden>
+          <h2 id="venmo-h">Or just Venmo me</h2>
+          <p>
+            Nothing here feels right? Cash is always the correct size:
+            <a href="https://venmo.com/" target="_blank" rel="noopener" data-venmo-link>Venmo</a>.
+          </p>
+        </section>
+
+        <!-- Everything below is for the list's owner and appears after signing in. -->
+        <section id="admin" aria-labelledby="admin-h" data-gift-admin hidden>
+          <div class="section-head">
+            <h2 id="admin-h" data-gift-form-title>Add an item</h2>
+            <button class="key" type="button" data-gift-logout>Sign out</button>
+          </div>
+          <form class="gift-form" data-gift-form>
+            <label for="gift-title">What is it?</label>
+            <input
+              id="gift-title"
+              name="title"
+              type="text"
+              maxlength="80"
+              required
+              autocomplete="off"
+              placeholder="Tennis balls"
+            />
+            <label for="gift-details">The details people see when they tap it</label>
+            <textarea
+              id="gift-details"
+              name="details"
+              rows="4"
+              maxlength="1000"
+              placeholder="Wilson US Open Extra Duty"
+            ></textarea>
+            <label for="gift-url">A link to it (optional)</label>
+            <input
+              id="gift-url"
+              name="url"
+              type="url"
+              maxlength="500"
+              autocomplete="off"
+              placeholder="https://"
+            />
+            <p class="bug-error" role="alert" data-gift-form-error hidden></p>
+            <div class="bug-actions">
+              <button class="key" type="button" data-gift-cancel hidden>Cancel</button>
+              <button class="key key-go" type="submit" data-gift-save>Add to the list</button>
+            </div>
+          </form>
+
+          <div class="section-head gift-bought-head">
+            <h2>Already bought</h2>
+            <span class="section-note">Hidden from everyone else</span>
+          </div>
+          <p class="gift-status" data-gift-bought-empty>Nothing yet.</p>
+          <ul class="gift-list" data-gift-bought></ul>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          <a href="./">← Back to the games</a>
+          <span data-needs-js hidden>
+            ·
+            <button class="link-button" type="button" data-gift-login-open>Owner sign-in</button>
+          </span>
+        </p>
+        <p><a class="studio-credit" href="https://spicyals.com">A Spicy Al Software Solution</a></p>
+      </div>
+    </footer>
+
+    <dialog class="bug-dialog" aria-labelledby="login-h" data-gift-login>
+      <form method="dialog" data-gift-login-form>
+        <h2 id="login-h">🔑 Owner sign-in</h2>
+        <p>Only Al can add to this list or tick things off.</p>
+        <label for="gift-password">Password</label>
+        <input
+          id="gift-password"
+          name="password"
+          type="password"
+          required
+          autocomplete="current-password"
+        />
+        <p class="bug-error" role="alert" data-gift-login-error hidden></p>
+        <div class="bug-actions">
+          <button class="key" type="button" data-gift-login-close>Cancel</button>
+          <button class="key key-go" type="submit" data-gift-login-send>Sign in</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="app.js" defer></script>
+    <script src="gifts.js" defer></script>
+  </body>
+</html>
