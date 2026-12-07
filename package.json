@@ -29,7 +29,7 @@
     "gifts:dev": "npx wrangler@4 dev -c worker/gifts/wrangler.toml --port 8790"
   },
   "devDependencies": {
-    "html-validate": "^11.23.0",
-    "prettier": "^3.10.1"
+    "html-validate": "^11.25.0",
+    "prettier": "^3.10.2"
   }
 }
