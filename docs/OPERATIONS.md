@@ -268,6 +268,10 @@ safe to re-run.
 - `main` is PR-only. Required checks: **lint / format**, **test**, **secret
   scan**; strict (branch must be up to date), conversations resolved, linear
   history, rules apply to admins, no force-push or deletion.
+- A fourth CI job, **share cards (live)**, is NOT required and must stay that
+  way: it runs `npm run check:cards`, which fetches every game's live page and
+  fails if a link to it would post without a preview card. A game site being
+  down would otherwise block every PR here. Red means look, not "cannot merge".
 - Required approvals are 0 on purpose: a solo maintainer cannot approve their
   own PR. CI plus an adversarial review is the gate.
 - Squash merges only; branches delete on merge.

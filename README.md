@@ -108,9 +108,24 @@ npm run lint && npm run format:check && npm test
    sips -s format jpeg -s formatOptions 82 shot.png --out site/covers/<slug>.jpg
    ```
 
-3. Update the count in the hero text and the "5 with a new puzzle every day"
+3. **Check that its link shows a card when posted.** The game's own page
+   needs `og:title`, `og:description`, an absolute https `og:image`
+   (1200×630) and `twitter:card` = `summary_large_image`; X shows no card at
+   all without the image. Run it against the live site before adding it here:
+
+   ```bash
+   npm run check:cards -- https://example.com/
+   ```
+
+   With no arguments it checks every game card's play link plus this site.
+   CI runs that on every PR as **share cards (live)**; it reads the live
+   sites, so it is not a required check, but a red one means a game's links
+   are going out bare. Each game repo has an `npm run og-image` that renders
+   the image, and a test of its own that pins the tags.
+
+4. Update the count in the hero text and the "5 with a new puzzle every day"
    note (a test checks the second one against the cards).
-4. Add its row to the games table in this README.
+5. Add its row to the games table in this README.
 
 Other projects are `<li class="project">` rows in the same file.
 
