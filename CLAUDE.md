@@ -39,6 +39,12 @@ deploys, the custom-domain cutover and repo settings.
 - A behavior change comes with a test in `tests/` that fails without it, and
   with its docs updated in the same PR.
 - When a new game or site ships anywhere, add its card here.
+- **Every game must show a link-preview card** (X, iMessage, Slack): its page
+  needs an absolute https `og:image` and `twitter:card` = `summary_large_image`.
+  `npm run check:cards` fetches every game card's play link and fails on any
+  that would post bare; run it before adding a card, and after a game's deploy.
+  CI runs it as **share cards (live)**, which is not a required check because
+  it reads the live sites.
 
 ## Local commands
 
@@ -49,6 +55,7 @@ npm run lint           # html-validate (index.html + gifts.html)
 npm run format         # prettier --write (format:check in CI)
 npm run stamp          # refresh the script hashes in gifts.html
 npm test               # node --test
+npm run check:cards    # live: does every game's link show a card when posted?
 ```
 
 Run `npm run lint && npm run format:check && npm test` before opening a PR, and
